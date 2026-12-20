@@ -370,7 +370,12 @@ final class RayBanManager: NSObject, ObservableObject, FrameSource {
 
     // MARK: - Flow
 
-    /// SDK ready, glasses registered, camera permission granted? (Granting may open the Meta AI app once)
+    /// SDK ready and glasses registered?
+    ///
+    /// The camera permission is NOT checked here any more: before a session is running the SDK often
+    /// knows no active glasses yet, and `checkPermissionStatus` then throws "no device found or registered"
+    /// – which used to block the glasses for good. It is checked in `ensureCameraPermission()` once the
+    /// session has started (same order as in agent-vision and Meta's samples).
     private func ensureAccess() async -> Bool {
         guard WearablesSupport.isConfigured else {
             connectionStatus = .error("Meta SDK not available – restart the app")
@@ -381,6 +386,12 @@ final class RayBanManager: NSObject, ObservableObject, FrameSource {
             await register()
             return false
         }
+        return true
+    }
+
+    /// Camera permission granted? Called only with a started session, so the glasses are known to the SDK.
+    /// Granting may open the Meta AI app once.
+    private func ensureCameraPermission() async -> Bool {
         do {
             if try await wearables.checkPermissionStatus(.camera) != .granted {
                 guard try await wearables.requestPermission(.camera) == .granted else {
@@ -389,6 +400,7 @@ final class RayBanManager: NSObject, ObservableObject, FrameSource {
                 }
             }
         } catch {
+            print("[Glasses] Camera permission check failed: \(error)")
             connectionStatus = .error("Camera permission not possible: \(error.localizedDescription)")
             return false
         }
@@ -508,6 +520,9 @@ final class RayBanManager: NSObject, ObservableObject, FrameSource {
 
         // 1.–2. Registration, permission and session (usually already running for gestures)
         guard let session = await startedSession(), !Task.isCancelled, camera == nil else { return }
+
+        // 2b. Camera permission – only now, with the glasses active in a running session
+        guard await ensureCameraPermission(), !Task.isCancelled, camera == nil else { return }
 
         // 3. Camera + stream – a stopped camera is invalid, so add it anew for every photo
         let cam: Camera
