@@ -32,6 +32,13 @@ final class SessionViewModel: ObservableObject {
     @Published private(set) var isProcessing: Bool = false
     @Published var errorMessage: String?
     @Published var notice: String?
+    /// Why the last glasses photo failed (nil = it worked or the iPhone was the source)
+    private var glassesFailureReason: String?
+    /// The glasses' current error text, if they are in an error state
+    private var rayBanErrorMessage: String? {
+        if case .error(let message) = rayBanManager.connectionStatus { return message }
+        return nil
+    }
 
     @Published var config: ClaudeConfig {
         didSet {
@@ -64,6 +71,7 @@ final class SessionViewModel: ObservableObject {
     let cameraManager = CameraManager()
     let rayBanManager = RayBanManager()
     let phoneActions = PhoneActionHandler()
+    private let videoRecorder = VideoClipRecorder()
     let directClient = DirectClaudeClient()
     /// What Claude remembers about you – in demo mode only in memory
     let memory = MemoryStore(persistent: !DemoMode.isActive)
@@ -261,8 +269,14 @@ final class SessionViewModel: ObservableObject {
             self.transcript[index].delivered = true
             self.armWatchdog(replyTimeout: true)
         }
-        bridge.onCaptureRequest = { [weak self] id, reason in
-            Task { await self?.handleCaptureRequest(id: id, reason: reason) }
+        bridge.onCaptureRequest = { [weak self] id, reason, clipSeconds in
+            Task {
+                if let clipSeconds {
+                    await self?.handleClipRequest(id: id, reason: reason, seconds: clipSeconds)
+                } else {
+                    await self?.handleCaptureRequest(id: id, reason: reason)
+                }
+            }
         }
         bridge.onPermissionRequest = { [weak self] request in self?.handlePermissionRequest(request) }
         bridge.onPermissionResolved = { [weak self] id in
@@ -312,6 +326,14 @@ final class SessionViewModel: ObservableObject {
                 return recent.data
             }
             return await self.takePhoto()
+        }
+        phoneActions.recordVideo = { [weak self] seconds in
+            guard let self else { return ActionResult(ok: false, message: "App not available") }
+            self.notice = "🎥 Recording video (\(seconds) s)"
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            let result = await self.videoRecorder.recordVideo(from: self.activeSource, seconds: seconds)
+            self.notice = result.ok ? "🎥 Video saved to Photos" : "🎥 \(result.message)"
+            return result
         }
         phoneActions.onTimerFired = { [weak self] timer in
             UINotificationFeedbackGenerator().notificationOccurred(.warning)
@@ -630,9 +652,14 @@ final class SessionViewModel: ObservableObject {
     /// Take a fresh photo and remember it as "the photo from just now". Glasses first – if they can't right now,
     /// the iPhone camera steps in (if the app is open).
     private func takePhoto() async -> Data? {
+        glassesFailureReason = nil
         var captured = await activeSource.capturePhoto()
+        if captured == nil, activeFrameSource == .rayBan {
+            // Keep the glasses' own reason (e.g. "Camera permission missing") – otherwise it gets lost behind the fallback
+            glassesFailureReason = rayBanErrorMessage ?? "no reason reported"
+        }
         if captured == nil, activeFrameSource == .rayBan, let fallback = await iPhoneFallbackPhoto() {
-            notice = "Glasses not ready – photo with the iPhone camera"
+            notice = "Glasses not ready (\(glassesFailureReason ?? "")) – photo with the iPhone camera"
             captured = fallback
         }
         guard let photo = captured else { return nil }
@@ -678,6 +705,11 @@ final class SessionViewModel: ObservableObject {
     private func executeDirectTool(name: String, input: [String: Any]) async -> DirectClaudeClient.ToolOutput {
         switch name {
         case "take_photo":
+            if let seconds = input["clip_seconds"] as? Int, seconds > 0 {
+                let clip = await captureClip(seconds: seconds, reason: nil)
+                guard let jpeg = clip.jpeg else { return DirectClaudeClient.ToolOutput(text: clip.text, isError: true) }
+                return DirectClaudeClient.ToolOutput(text: clip.text, imageJPEG: jpeg)
+            }
             guard let photo = await takePhoto() else {
                 return DirectClaudeClient.ToolOutput(text: "No camera image available (glasses not ready or iPhone camera off)", isError: true)
             }
@@ -795,13 +827,46 @@ final class SessionViewModel: ObservableObject {
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         let photo = await takePhoto()
         if photo == nil { notice = "Photo not possible – glasses ready?" }
+        // Tell Claude why the glasses failed, so it can help without the user reading the screen aloud
+        let glassesNote = glassesFailureReason.map { "glasses camera failed: \($0)" }
+        let text = photo == nil
+            ? "(Photo not possible – camera not ready" + (glassesNote.map { "; \($0)" } ?? "") + ")"
+            : glassesNote.map { "(Photo from the iPhone camera – \($0))" } ?? ""
         do {
             // Reply even without a photo – otherwise Claude waits in vain
             try await bridge.send(.init(id: "photo-\(UUID().uuidString.prefix(8))",
-                                        text: photo == nil ? "(Photo not possible – camera not ready)" : "",
+                                        text: text,
                                         source: activeFrameSource, mode: modeManager.activeMode, image: photo, inReplyTo: id))
         } catch {
             errorMessage = error.localizedDescription
+        }
+    }
+
+    /// Short clip on request (request_photo with clip_seconds): frames laid out as one image for Claude
+    private func handleClipRequest(id: String, reason: String?, seconds: Int) async {
+        let clip = await captureClip(seconds: seconds, reason: reason)
+        do {
+            try await bridge.send(.init(id: "clip-\(UUID().uuidString.prefix(8))",
+                                        text: clip.text,
+                                        source: activeFrameSource, mode: modeManager.activeMode, image: clip.jpeg, inReplyTo: id))
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// Record a clip and describe it for Claude (also used by take_photo in direct mode)
+    private func captureClip(seconds: Int, reason: String?) async -> (jpeg: Data?, text: String) {
+        notice = "🎥 Claude is watching" + (reason.map { ": \($0)" } ?? "")
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        do {
+            let sheet = try await videoRecorder.contactSheet(from: activeSource, seconds: seconds)
+            transcript.append(TranscriptMessage(role: .system, text: "🎥 Clip of \(sheet.seconds) s sent to Claude"))
+            let text = "(Video clip from the \(activeFrameSource.shortLabel.lowercased()): \(sheet.frames) frames over "
+                + "\(sheet.seconds) s in one image, numbered in time order – left to right, top to bottom)"
+            return (sheet.jpeg, text)
+        } catch {
+            notice = "🎥 Clip not possible – \(error.localizedDescription)"
+            return (nil, "(Clip not possible – \(error.localizedDescription))")
         }
     }
 

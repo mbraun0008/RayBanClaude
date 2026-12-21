@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import UIKit
 
 enum FrameSourceType: String, CaseIterable, Identifiable {
     case iPhone = "iPhone camera"
@@ -43,6 +44,10 @@ protocol FrameSource: AnyObject {
     func capturePhoto() async -> Data?
     /// Wake the camera early – e.g. as soon as “What is this …” is recognized
     func prepareCapture()
+    /// Most recent live video frame (for short videos and clips)
+    var latestImage: UIImage? { get }
+    /// Start the live video and wait until frames arrive (for videos and clips)
+    func ensureStreaming() async -> Bool
 }
 
 enum FrameSourceStatus: Equatable {

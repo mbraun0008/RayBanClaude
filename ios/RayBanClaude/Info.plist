@@ -43,6 +43,7 @@
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_http._tcp</string>
+		<string>_bonjour._tcp</string>
 	</array>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>RayBan Claude uses Bluetooth to connect to the Ray-Ban Meta (camera, microphone, speaker).</string>

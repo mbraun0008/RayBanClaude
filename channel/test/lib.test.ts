@@ -91,3 +91,13 @@ describe('Queued facts (Claude app → glasses)', () => {
     expect(takeQueuedMemory(file)).toEqual([])
   })
 })
+
+describe('record_video phone action', () => {
+  test('defaults to 15 s and validates the range', async () => {
+    const { buildPhoneAction, MAX_VIDEO_SECONDS } = await import('../lib/phone-actions.ts')
+    expect(buildPhoneAction({ action: 'record_video' })).toEqual({ action: 'record_video', duration_seconds: 15 })
+    expect(buildPhoneAction({ action: 'record_video', duration_seconds: 30 }).duration_seconds).toBe(30)
+    expect(() => buildPhoneAction({ action: 'record_video', duration_seconds: MAX_VIDEO_SECONDS + 1 })).toThrow()
+    expect(() => buildPhoneAction({ action: 'record_video', duration_seconds: 0 })).toThrow()
+  })
+})

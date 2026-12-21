@@ -254,6 +254,18 @@ final class RayBanManager: NSObject, ObservableObject, FrameSource {
         }
     }
 
+    /// Start the camera for a video or clip and wait for the stream (keep it alive with `prepareCapture()`).
+    func ensureStreaming() async -> Bool {
+        guard isArmed else { return false }
+        if isRunning {
+            scheduleIdleStop()
+            return true
+        }
+        let ready = await bringUpCamera()
+        scheduleIdleStop()
+        if ready { try? await Task.sleep(nanoseconds: exposureSettleDelay) }
+        return ready
+    }
     /// Trigger a photo directly on the glasses (sharper than a video frame). Starts the camera on
     /// demand and switches it off again after a short grace period.
     func capturePhoto() async -> Data? {

@@ -19,6 +19,8 @@ enum WakeWord {
         ["oye", "claude"], ["oye", "claud"], ["oye", "clod"], ["oye", "claudi"], ["ey", "claude"], ["ei", "claude"], ["hola", "claude"],
         ["hi", "claude"], ["hallo", "claude"], ["hello", "claude"], ["ok", "claude"], ["okay", "claude"], ["he", "claude"], ["hei", "claude"],
         ["claudi"], ["klaudi"], ["claudie"], ["klaudie"], ["clodi"], ["glaudi"],
+        // French recognizer: "Hey Claude" often arrives as "iCloud", "et Claude" or "eh Claude"
+        ["icloud"], ["et", "claude"], ["eh", "claude"], ["e", "claude"],
     ]
 
     /// Helps the speech recognizer spell these words correctly

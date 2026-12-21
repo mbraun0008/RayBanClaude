@@ -92,6 +92,23 @@ final class CameraManager: NSObject, ObservableObject, FrameSource {
     /// The iPhone camera runs as a viewfinder anyway while the app is open
     func prepareCapture() {}
 
+    /// Last viewfinder frame. The viewfinder only keeps about one frame per second, so iPhone videos are
+    /// choppy – videos are meant for the glasses; the iPhone only stands in.
+    var latestImage: UIImage? { latestFrame.flatMap(UIImage.init(data:)) }
+
+    private let streamStartPolls = 20
+    private let streamStartPoll: UInt64 = 100_000_000 // 0.1 s
+
+    func ensureStreaming() async -> Bool {
+        if !isRunning {
+            guard (try? start()) != nil else { return false }
+            for _ in 0..<streamStartPolls where !isRunning {
+                try? await Task.sleep(nanoseconds: streamStartPoll)
+            }
+        }
+        return isRunning
+    }
+
     // MARK: - Setup
 
     private func configureSession() throws {

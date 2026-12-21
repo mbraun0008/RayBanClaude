@@ -29,7 +29,16 @@ New in 2.1.0 (from the branches of 20.10., merged into `main` on 24.10.):
 - 2026-10-19: Release v2.0.0. Project page + dashboard in Jarvis look; installer fix; "like Meta AI" (camera on request, pocket mode); glasses take priority; link with the Claude app; on the go via the subscription (Tailscale) + memory; wake word, phone actions, direct mode; security check.
 - 2026-10-18: Import as RayBan Claude, security holes fixed, Windows support, Meta DAT 1.0.1, German.
 
+## Video (2026-12-21, local, not yet built or tested)
+- **record_video** (phone_action, 1–60 s, default 15): the app turns the glasses' live frames (15 fps, medium resolution) into an H.264 MP4 without sound and saves it to Photos (`ios/RayBanClaude/Services/VideoClipRecorder.swift`). The channel waits the recording time on top of the usual action timeout.
+- **Clip for Claude**: `request_photo` (channel) and `take_photo` (direct mode) accept `clip_seconds` (1–15): 8 frames over that time, laid out in one numbered JPEG grid, sent like a photo.
+- `FrameSource` gained `latestImage` and `ensureStreaming()`; on the iPhone camera the viewfinder keeps only ~1 frame/s, so iPhone videos are choppy (glasses first).
+- Channel tests 34/34 green, `tsc` clean. iOS code not compiled yet (no Mac) – needs the GitHub Actions build, then a real test on the glasses.
+- Pitfall seen today: a Claude desktop session opened in this folder starts its own channel server and takes port 18790 from `start.cmd` → the app hangs on "Thinking". Stop that copy and restart `start.cmd`.
+
 ## Open / next steps
+- **Update 2026-12-20:** a requested photo arrived tagged `rayban` and the user confirmed the glasses camera now works (first attempt that night still said "camera not ready"; the second worked). Cause of the fix unknown – keep watching whether it stays reliable.
+- **First real-hardware test (2026-12-18, Ray-Ban Meta + iPhone, French):** voice via the glasses, iPhone voice, phone camera fallback and Sideloadly auto-refresh work. **Glasses camera fails:** glasses are registered and shown as connected/standby, permission passes, but every photo falls back to the iPhone within ~2 s (camera start fails, not a timeout). Developer mode possibly not really on (Meta now requires a verified developer account; current path: Meta AI → App info → tap version 5×) – README/`IPHONE-OHNE-MAC.md`/in-app guide still show the old path. Local, unbuilt changes: `SessionViewModel.swift` passes the glasses' real error into the notice and to Claude; `WakeWord.swift` adds French mishearings ("iCloud", "et/eh/e Claude"). Not pushed: the local copy is not a git checkout and the repo returns 404 without login.
 - **None of this has been tested on real hardware (glasses + iPhone)** – the most important open point; background listening is also untested.
 - Test gestures on real glasses (Settings → Ray-Ban Meta → Gestures): Does the Capture button arrive while the camera is running? Do the glasses additionally take a photo of their own? Does the open session block Meta AI? Then decide whether they should be on by default.
 - Publish release v2.1.0 on GitHub (not possible from the cloud session – `gh` has no login there); the workflows then attach Setup.exe and .ipa themselves.

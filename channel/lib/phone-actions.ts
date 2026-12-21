@@ -11,7 +11,7 @@ import { CLOCK_TIME, ISO_DATE, PHONE } from './patterns.ts'
 import { cleanText } from './validate.ts'
 
 export const PHONE_ACTIONS = [
-  'timer', 'alarm', 'cancel_timer', 'call', 'message', 'navigate', 'reminder', 'save_photo', 'location',
+  'timer', 'alarm', 'cancel_timer', 'call', 'message', 'navigate', 'reminder', 'save_photo', 'record_video', 'location',
 ] as const
 export type PhoneActionName = (typeof PHONE_ACTIONS)[number]
 
@@ -21,6 +21,9 @@ const MAX_CONTACT_CHARS = 80
 const MAX_MESSAGE_CHARS = 1000
 const MAX_DESTINATION_CHARS = 200
 const MAX_REMINDER_CHARS = 200
+export const MIN_VIDEO_SECONDS = 1
+export const MAX_VIDEO_SECONDS = 60
+const DEFAULT_VIDEO_SECONDS = 15
 
 /** Sanitised payload sent to the app (known fields only). */
 export interface PhoneActionPayload {
@@ -93,6 +96,13 @@ const BUILDERS: Readonly<Record<PhoneActionName, (args: Args) => PhoneActionPayl
     return { action: 'reminder', text, time: time || undefined, date: date || undefined }
   },
   save_photo: () => ({ action: 'save_photo' }),
+  record_video: args => {
+    const seconds = args.duration_seconds === undefined ? DEFAULT_VIDEO_SECONDS : Number(args.duration_seconds)
+    if (!Number.isInteger(seconds) || seconds < MIN_VIDEO_SECONDS || seconds > MAX_VIDEO_SECONDS) {
+      throw new PhoneActionError(`duration_seconds must be an integer between ${MIN_VIDEO_SECONDS} and ${MAX_VIDEO_SECONDS}`)
+    }
+    return { action: 'record_video', duration_seconds: seconds }
+  },
   location: args => ({ action: 'location', label: optionalText(args.label, MAX_LABEL_CHARS) }),
 }
 
@@ -112,6 +122,8 @@ export const PHONE_ACTION_TOOL = {
     "Do something on the user's iPhone: set a timer or alarm, cancel timers, start a phone call,",
     'prepare a text message, start navigation, add a reminder (iOS Reminders app), save the last photo',
     'to the photo library (save_photo – when the user says "mach ein Foto" / "speicher das Foto"),',
+    'record a video with the glasses and save it to the photo library (record_video – "film this" / "filme",',
+    `duration_seconds ${MIN_VIDEO_SECONDS}–${MAX_VIDEO_SECONDS}, default ${DEFAULT_VIDEO_SECONDS}; no sound),`,
     'or get the current location (location – "wo bin ich?"; with label it is also remembered, e.g.',
     'label "Auto geparkt" for "merk dir, wo ich geparkt habe"; navigate back later with the stored address).',
     'For call/message pass the contact name exactly as the user said it (e.g. "Mama") – the phone looks',
@@ -122,7 +134,7 @@ export const PHONE_ACTION_TOOL = {
     type: 'object',
     properties: {
       action: { type: 'string', enum: [...PHONE_ACTIONS] },
-      duration_seconds: { type: 'integer', description: 'timer: duration in seconds (1–86400)' },
+      duration_seconds: { type: 'integer', description: `timer: duration in seconds (1–86400); record_video: video length in seconds (${MIN_VIDEO_SECONDS}–${MAX_VIDEO_SECONDS})` },
       time: { type: 'string', description: 'alarm/reminder: local time HH:MM (24 h); alarm = next occurrence' },
       date: { type: 'string', description: 'reminder: day as YYYY-MM-DD (omit for today/next occurrence of time)' },
       label: { type: 'string', description: 'timer/alarm: short name, e.g. "Nudeln"; cancel_timer: which one (empty = all); location: name to remember the place by' },

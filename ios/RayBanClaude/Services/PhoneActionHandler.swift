@@ -13,7 +13,7 @@ import UserNotifications
 /// Action that Claude triggers on the iPhone via the `phone_action` tool
 struct PhoneAction: Identifiable {
     enum Kind: String {
-        case timer, alarm, cancel_timer, call, message, navigate, reminder, save_photo, location
+        case timer, alarm, cancel_timer, call, message, navigate, reminder, save_photo, record_video, location
     }
 
     let id: String
@@ -83,6 +83,8 @@ final class PhoneActionHandler: NSObject, ObservableObject {
     var onTimerFired: ((RunningTimer) -> Void)?
     /// Returns the photo Claude just saw (or takes a new one) – for save_photo
     var latestPhoto: (() async -> Data?)?
+    /// Records a video of the given length from the current camera and saves it to Photos – for record_video
+    var recordVideo: ((Int) async -> ActionResult)?
     /// Memory for “Remember where I parked”
     weak var memory: MemoryStore?
 
@@ -134,6 +136,9 @@ final class PhoneActionHandler: NSObject, ObservableObject {
             return await addReminder(title: text, date: action.date, time: action.time)
         case .save_photo:
             return await savePhoto()
+        case .record_video:
+            guard let recordVideo else { return ActionResult(ok: false, message: "Video recording not available") }
+            return await recordVideo(action.durationSeconds ?? VideoClipRecorder.defaultVideoSeconds)
         case .location:
             return await locate(label: action.label)
         }
