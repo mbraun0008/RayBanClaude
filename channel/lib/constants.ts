@@ -61,6 +61,8 @@ export const MAX_ACTION_RESULT_CHARS = 300
 /** request_photo with clip_seconds: a short clip from the glasses, sent as one contact-sheet image */
 export const MIN_CLIP_SECONDS = 1
 export const MAX_CLIP_SECONDS = 15
+/** record_video: extra wait after the recording for writing the file, adding the sound and saving it to Photos */
+export const VIDEO_SAVE_MARGIN_MS = 30_000
 
 // ── Memory ─────────────────────────────────────────────────────────────
 export const MAX_MEMORY_ITEMS = 200

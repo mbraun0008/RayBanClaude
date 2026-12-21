@@ -123,7 +123,7 @@ export const PHONE_ACTION_TOOL = {
     'prepare a text message, start navigation, add a reminder (iOS Reminders app), save the last photo',
     'to the photo library (save_photo – when the user says "mach ein Foto" / "speicher das Foto"),',
     'record a video with the glasses and save it to the photo library (record_video – "film this" / "filme",',
-    `duration_seconds ${MIN_VIDEO_SECONDS}–${MAX_VIDEO_SECONDS}, default ${DEFAULT_VIDEO_SECONDS}; no sound),`,
+    `duration_seconds ${MIN_VIDEO_SECONDS}–${MAX_VIDEO_SECONDS}, default ${DEFAULT_VIDEO_SECONDS}; with sound),`,
     'or get the current location (location – "wo bin ich?"; with label it is also remembered, e.g.',
     'label "Auto geparkt" for "merk dir, wo ich geparkt habe"; navigate back later with the stored address).',
     'For call/message pass the contact name exactly as the user said it (e.g. "Mama") – the phone looks',

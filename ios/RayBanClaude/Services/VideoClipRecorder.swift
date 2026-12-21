@@ -5,7 +5,7 @@ import UIKit
 /// Short videos from the current camera (glasses or iPhone), built from the live video frames.
 ///
 /// Two uses:
-/// - `recordVideo` – "film this": writes an MP4 (no sound) and saves it to the photo library.
+/// - `recordVideo` – "film this": writes an MP4 with the microphone's sound and saves it to the photo library.
 /// - `contactSheet` – "watch what happens": samples a few frames over a few seconds and lays them out
 ///   in one JPEG grid, so Claude (which reads images, not videos) can follow the motion.
 ///
@@ -70,33 +70,40 @@ final class VideoClipRecorder {
             try await PHPhotoLibrary.shared().performChanges {
                 PHAssetCreationRequest.forAsset().addResource(with: .video, fileURL: url, options: nil)
             }
-            return ActionResult(ok: true, message: "Video of \(duration) s saved to the photo library (no sound)")
+            return ActionResult(ok: true, message: "Video of \(duration) s saved to the photo library")
         } catch {
             print("[Video] Not saved: \(error.localizedDescription)")
             return ActionResult(ok: false, message: "Video could not be saved")
         }
     }
 
+    /// Records for `seconds` of wall-clock time: every frame is stamped with its real time, so the video
+    /// always lasts as long as asked (the first build counted frames and came out far too short).
+    /// Sound comes from the current microphone (the glasses over Bluetooth when they are connected).
     private func writeVideo(from source: any FrameSource, seconds: Int) async throws -> URL {
         guard !isRecording else { throw RecorderError.busy }
         isRecording = true
         defer { isRecording = false }
         guard await source.ensureStreaming() else { throw RecorderError.cameraNotReady }
 
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("raybanclaude-\(UUID().uuidString).mp4")
+        let tmp = FileManager.default.temporaryDirectory
+        let videoURL = tmp.appendingPathComponent("raybanclaude-\(UUID().uuidString)-video.mp4")
+        let audio = startAudio(in: tmp, seconds: seconds)
         var writer: FrameWriter?
         let frameInterval = 1.0 / Double(framesPerSecond)
-        let totalFrames = seconds * Int(framesPerSecond)
-        var lastKeepAlive = Date()
-        var frameIndex = 0
-        while frameIndex < totalFrames, !Task.isCancelled {
-            if let image = source.latestImage, let cgImage = image.cgImage {
+        let start = Date()
+        let deadline = start.addingTimeInterval(TimeInterval(seconds))
+        var lastKeepAlive = start
+        var lastImage: CGImage?
+        var lastFed: UIImage?
+        while Date() < deadline, !Task.isCancelled {
+            if let image = source.latestImage, image !== lastFed, let cgImage = Self.cgImage(of: image) {
+                lastFed = image
+                lastImage = cgImage
                 if writer == nil {
-                    writer = try FrameWriter(url: url, width: align(cgImage.width), height: align(cgImage.height),
-                                             framesPerSecond: framesPerSecond)
+                    writer = try FrameWriter(url: videoURL, width: align(cgImage.width), height: align(cgImage.height))
                 }
-                writer?.append(cgImage, frame: Int64(frameIndex))
-                frameIndex += 1
+                writer?.append(cgImage, at: Date().timeIntervalSince(start))
             }
             if Date().timeIntervalSince(lastKeepAlive) > keepAliveInterval {
                 source.prepareCapture()
@@ -104,9 +111,82 @@ final class VideoClipRecorder {
             }
             try? await Task.sleep(nanoseconds: UInt64(frameInterval * 1_000_000_000))
         }
-        guard let writer, frameIndex > 0 else { throw RecorderError.noFrames }
+        let audioURL = audio?.stop()
+        guard let writer, let lastImage else { throw RecorderError.noFrames }
+        // Close on the last picture at the full length, even if the camera stopped sending early
+        writer.append(lastImage, at: TimeInterval(seconds))
         try await writer.finish()
-        return url
+        guard let audioURL else { return videoURL }
+        let merged = tmp.appendingPathComponent("raybanclaude-\(UUID().uuidString).mp4")
+        if await Self.merge(video: videoURL, audio: audioURL, into: merged) {
+            try? FileManager.default.removeItem(at: videoURL)
+            try? FileManager.default.removeItem(at: audioURL)
+            return merged
+        }
+        try? FileManager.default.removeItem(at: audioURL)
+        return videoURL
+    }
+
+    /// Frames from the glasses can be CIImage-backed (no `cgImage`): render those once.
+    private static func cgImage(of image: UIImage) -> CGImage? {
+        if let cg = image.cgImage { return cg }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: image.size, format: format).image { _ in image.draw(at: .zero) }.cgImage
+    }
+
+    // MARK: Sound
+
+    private final class AudioTake {
+        let recorder: AVAudioRecorder
+        let url: URL
+        init(recorder: AVAudioRecorder, url: URL) { self.recorder = recorder; self.url = url }
+        func stop() -> URL? {
+            recorder.stop()
+            let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+            return size > 0 ? url : nil
+        }
+    }
+
+    /// Record the microphone in parallel (AAC). Without permission or input the video simply has no sound.
+    private func startAudio(in folder: URL, seconds: Int) -> AudioTake? {
+        guard AVAudioApplication.shared.recordPermission == .granted else { return nil }
+        let url = folder.appendingPathComponent("raybanclaude-\(UUID().uuidString).m4a")
+        let settings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatMPEG4AAC,
+            AVSampleRateKey: 44_100,
+            AVNumberOfChannelsKey: 1,
+            AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue,
+        ]
+        guard let recorder = try? AVAudioRecorder(url: url, settings: settings),
+              recorder.record(forDuration: TimeInterval(seconds)) else { return nil }
+        return AudioTake(recorder: recorder, url: url)
+    }
+
+    /// Put the sound under the picture in one MP4
+    private static func merge(video: URL, audio: URL, into output: URL) async -> Bool {
+        let composition = AVMutableComposition()
+        let videoAsset = AVURLAsset(url: video)
+        let audioAsset = AVURLAsset(url: audio)
+        guard let videoTrack = try? await videoAsset.loadTracks(withMediaType: .video).first,
+              let audioTrack = try? await audioAsset.loadTracks(withMediaType: .audio).first,
+              let duration = try? await videoAsset.load(.duration),
+              let audioDuration = try? await audioAsset.load(.duration),
+              let compVideo = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid),
+              let compAudio = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
+        else { return false }
+        do {
+            try compVideo.insertTimeRange(CMTimeRange(start: .zero, duration: duration), of: videoTrack, at: .zero)
+            try compAudio.insertTimeRange(CMTimeRange(start: .zero, duration: CMTimeMinimum(duration, audioDuration)),
+                                          of: audioTrack, at: .zero)
+        } catch {
+            return false
+        }
+        guard let export = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetHighestQuality) else { return false }
+        export.outputURL = output
+        export.outputFileType = .mp4
+        await export.export()
+        return export.status == .completed
     }
 
     private func align(_ value: Int) -> Int {
@@ -177,11 +257,17 @@ private final class FrameWriter: @unchecked Sendable {
     private let input: AVAssetWriterInput
     private let adaptor: AVAssetWriterInputPixelBufferAdaptor
     private let queue = DispatchQueue(label: "raybanclaude.video.writer")
-    private let timescale: Int32
+    /// Presentation times in 1/600 s (the usual video timescale)
+    private let timescale: Int32 = 600
     private let width: Int
     private let height: Int
+    /// Last time handed to the writer – times must strictly increase
+    private var lastTime: Int64 = -1
+    /// Wait up to 20 × 10 ms for the encoder before giving up on a picture
+    private static let maxReadyWaits = 20
+    private static let readyWaitMicros: useconds_t = 10_000
 
-    init(url: URL, width: Int, height: Int, framesPerSecond: Int32) throws {
+    init(url: URL, width: Int, height: Int) throws {
         writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
         input = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.h264,
@@ -200,15 +286,24 @@ private final class FrameWriter: @unchecked Sendable {
             throw VideoClipRecorder.RecorderError.writerFailed(writer.error?.localizedDescription ?? "start")
         }
         writer.startSession(atSourceTime: .zero)
-        timescale = framesPerSecond
         self.width = width
         self.height = height
     }
 
-    func append(_ image: CGImage, frame: Int64) {
+    /// Add a picture shown from `seconds` after the start
+    func append(_ image: CGImage, at seconds: TimeInterval) {
+        let value = Int64(seconds * Double(timescale))
         queue.async { [self] in
-            guard input.isReadyForMoreMediaData, let buffer = pixelBuffer(from: image) else { return }
-            adaptor.append(buffer, withPresentationTime: CMTime(value: frame, timescale: timescale))
+            // Give the encoder a moment instead of dropping the picture (dropped pictures made the first videos short)
+            var waits = 0
+            while !input.isReadyForMoreMediaData, waits < Self.maxReadyWaits {
+                usleep(Self.readyWaitMicros)
+                waits += 1
+            }
+            guard value > lastTime, input.isReadyForMoreMediaData, let buffer = pixelBuffer(from: image) else { return }
+            if adaptor.append(buffer, withPresentationTime: CMTime(value: value, timescale: timescale)) {
+                lastTime = value
+            }
         }
     }
 
