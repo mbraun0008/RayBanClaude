@@ -11,7 +11,7 @@ import { CLOCK_TIME, ISO_DATE, PHONE } from './patterns.ts'
 import { cleanText } from './validate.ts'
 
 export const PHONE_ACTIONS = [
-  'timer', 'alarm', 'cancel_timer', 'call', 'message', 'navigate', 'reminder', 'save_photo', 'record_video', 'location',
+  'timer', 'alarm', 'cancel_timer', 'call', 'message', 'navigate', 'reminder', 'save_photo', 'record_video', 'battery', 'location',
 ] as const
 export type PhoneActionName = (typeof PHONE_ACTIONS)[number]
 
@@ -96,6 +96,7 @@ const BUILDERS: Readonly<Record<PhoneActionName, (args: Args) => PhoneActionPayl
     return { action: 'reminder', text, time: time || undefined, date: date || undefined }
   },
   save_photo: () => ({ action: 'save_photo' }),
+  battery: () => ({ action: 'battery' }),
   record_video: args => {
     const seconds = args.duration_seconds === undefined ? DEFAULT_VIDEO_SECONDS : Number(args.duration_seconds)
     if (!Number.isInteger(seconds) || seconds < MIN_VIDEO_SECONDS || seconds > MAX_VIDEO_SECONDS) {
@@ -122,6 +123,7 @@ export const PHONE_ACTION_TOOL = {
     "Do something on the user's iPhone: set a timer or alarm, cancel timers, start a phone call,",
     'prepare a text message, start navigation, add a reminder (iOS Reminders app), save the last photo',
     'to the photo library (save_photo – when the user says "mach ein Foto" / "speicher das Foto"),',
+    'read the battery level of the glasses (battery – "how much battery do the glasses have?"),',
     'record a video with the glasses and save it to the photo library (record_video – "film this" / "filme",',
     `duration_seconds ${MIN_VIDEO_SECONDS}–${MAX_VIDEO_SECONDS}, default ${DEFAULT_VIDEO_SECONDS}; with sound),`,
     'or get the current location (location – "wo bin ich?"; with label it is also remembered, e.g.',

@@ -405,6 +405,7 @@ const INSTRUCTIONS = [
   '  then confirm briefly via reply ("Timer for the pasta is running, ten minutes.").',
   '- Calls, messages and navigation are confirmed by the user on the phone; the tool result tells you what happened.',
   '- "Remind me tomorrow at 9 about the dentist" → phone_action reminder (text, date, time). "Take a photo" →',
+  '  "Battery of the glasses?" / "état de la batterie" → phone_action battery.',
   '  phone_action save_photo (saves the photo you just got). "Film this" / "filme" → phone_action record_video',
   '  (duration_seconds, default 15, max 60; saved to the photo library, with sound from the glasses microphone). "Where am I?" → phone_action location;',
   '  "Remember where I parked" → phone_action location with label "Car parked".',
