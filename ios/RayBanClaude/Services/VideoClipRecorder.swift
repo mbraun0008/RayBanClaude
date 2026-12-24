@@ -9,7 +9,7 @@ import UIKit
 /// - `contactSheet` – "watch what happens": samples a few frames over a few seconds and lays them out
 ///   in one JPEG grid, so Claude (which reads images, not videos) can follow the motion.
 ///
-/// The glasses stream runs at 15 frames/s in medium resolution (see `RayBanManager.streamConfig`),
+/// The glasses stream runs at up to 24 frames/s in 720×1280 (see `RayBanManager.streamConfig`),
 /// so the video has that quality – the glasses' own recording button still makes better videos.
 @MainActor
 final class VideoClipRecorder {
@@ -37,7 +37,9 @@ final class VideoClipRecorder {
     static let defaultClipSeconds = 5
 
     /// Same rate as the glasses stream
-    private let framesPerSecond: Int32 = 15
+    private let framesPerSecond: Int32 = 24
+    /// Look for a new picture more often than they arrive, so none is missed
+    private let pollsPerFrame = 2.0
     /// Frames in a contact sheet for Claude (enough to see motion, small enough to stay one image)
     private let sheetFrames = 8
     private let sheetColumns = 4
@@ -56,8 +58,9 @@ final class VideoClipRecorder {
     func recordVideo(from source: any FrameSource, seconds: Int) async -> ActionResult {
         let duration = Self.clamp(seconds, Self.minVideoSeconds, Self.maxVideoSeconds)
         let url: URL
+        let details: String
         do {
-            url = try await writeVideo(from: source, seconds: duration)
+            (url, details) = try await writeVideo(from: source, seconds: duration)
         } catch {
             return ActionResult(ok: false, message: error.localizedDescription)
         }
@@ -70,7 +73,7 @@ final class VideoClipRecorder {
             try await PHPhotoLibrary.shared().performChanges {
                 PHAssetCreationRequest.forAsset().addResource(with: .video, fileURL: url, options: nil)
             }
-            return ActionResult(ok: true, message: "Video of \(duration) s saved to the photo library")
+            return ActionResult(ok: true, message: "Video of \(duration) s saved to the photo library (\(details))")
         } catch {
             print("[Video] Not saved: \(error.localizedDescription)")
             return ActionResult(ok: false, message: "Video could not be saved")
@@ -80,7 +83,7 @@ final class VideoClipRecorder {
     /// Records for `seconds` of wall-clock time: every frame is stamped with its real time, so the video
     /// always lasts as long as asked (the first build counted frames and came out far too short).
     /// Sound comes from the current microphone (the glasses over Bluetooth when they are connected).
-    private func writeVideo(from source: any FrameSource, seconds: Int) async throws -> URL {
+    private func writeVideo(from source: any FrameSource, seconds: Int) async throws -> (url: URL, details: String) {
         guard !isRecording else { throw RecorderError.busy }
         isRecording = true
         defer { isRecording = false }
@@ -90,7 +93,8 @@ final class VideoClipRecorder {
         let videoURL = tmp.appendingPathComponent("raybanclaude-\(UUID().uuidString)-video.mp4")
         let audio = startAudio(in: tmp, seconds: seconds)
         var writer: FrameWriter?
-        let frameInterval = 1.0 / Double(framesPerSecond)
+        var pictures = 0
+        let pollInterval = 1.0 / (Double(framesPerSecond) * pollsPerFrame)
         let start = Date()
         let deadline = start.addingTimeInterval(TimeInterval(seconds))
         var lastKeepAlive = start
@@ -100,6 +104,7 @@ final class VideoClipRecorder {
             if let image = source.latestImage, image !== lastFed, let cgImage = Self.cgImage(of: image) {
                 lastFed = image
                 lastImage = cgImage
+                pictures += 1
                 if writer == nil {
                     writer = try FrameWriter(url: videoURL, width: align(cgImage.width), height: align(cgImage.height))
                 }
@@ -109,22 +114,24 @@ final class VideoClipRecorder {
                 source.prepareCapture()
                 lastKeepAlive = Date()
             }
-            try? await Task.sleep(nanoseconds: UInt64(frameInterval * 1_000_000_000))
+            try? await Task.sleep(nanoseconds: UInt64(pollInterval * 1_000_000_000))
         }
         let audioURL = audio?.stop()
         guard let writer, let lastImage else { throw RecorderError.noFrames(source.frameDiagnostics) }
         // Close on the last picture at the full length, even if the camera stopped sending early
         writer.append(lastImage, at: TimeInterval(seconds))
         try await writer.finish()
-        guard let audioURL else { return videoURL }
+        // What really arrived over Bluetooth – shows whether the high setting helps
+        let details = "\(lastImage.width)×\(lastImage.height), \(pictures / max(seconds, 1)) pictures/s"
+        guard let audioURL else { return (videoURL, details + ", no sound") }
         let merged = tmp.appendingPathComponent("raybanclaude-\(UUID().uuidString).mp4")
         if await Self.merge(video: videoURL, audio: audioURL, into: merged) {
             try? FileManager.default.removeItem(at: videoURL)
             try? FileManager.default.removeItem(at: audioURL)
-            return merged
+            return (merged, details)
         }
         try? FileManager.default.removeItem(at: audioURL)
-        return videoURL
+        return (videoURL, details + ", no sound")
     }
 
     /// Frames from the glasses can be CIImage-backed (no `cgImage`): render those once.
@@ -182,11 +189,16 @@ final class VideoClipRecorder {
         } catch {
             return false
         }
-        guard let export = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetHighestQuality) else { return false }
-        export.outputURL = output
-        export.outputFileType = .mp4
-        await export.export()
-        return export.status == .completed
+        // Copy the picture unchanged; compress it a second time only if that fails
+        for preset in [AVAssetExportPresetPassthrough, AVAssetExportPresetHighestQuality] {
+            try? FileManager.default.removeItem(at: output)
+            guard let export = AVAssetExportSession(asset: composition, presetName: preset) else { continue }
+            export.outputURL = output
+            export.outputFileType = .mp4
+            await export.export()
+            if export.status == .completed { return true }
+        }
+        return false
     }
 
     private func align(_ value: Int) -> Int {
@@ -266,6 +278,8 @@ private final class FrameWriter: @unchecked Sendable {
     /// Wait up to 20 × 10 ms for the encoder before giving up on a picture
     private static let maxReadyWaits = 20
     private static let readyWaitMicros: useconds_t = 10_000
+    /// 8 Mbit/s: well above the Bluetooth stream, so saving loses almost nothing
+    private static let bitRate = 8_000_000
 
     init(url: URL, width: Int, height: Int) throws {
         writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
@@ -273,6 +287,7 @@ private final class FrameWriter: @unchecked Sendable {
             AVVideoCodecKey: AVVideoCodecType.h264,
             AVVideoWidthKey: width,
             AVVideoHeightKey: height,
+            AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: Self.bitRate],
         ])
         input.expectsMediaDataInRealTime = true
         adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
