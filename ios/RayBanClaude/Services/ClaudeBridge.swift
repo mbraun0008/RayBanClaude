@@ -288,7 +288,8 @@ final class ClaudeBridge: NSObject, ObservableObject {
                 text: json["text"] as? String,
                 destination: json["destination"] as? String,
                 volumePercent: json["volume_percent"] as? Int,
-                volumeChange: json["volume_change"] as? Int
+                volumeChange: json["volume_change"] as? Int,
+                language: json["language"] as? String
             ))
         case "memory":
             guard let op = json["op"] as? String, let items = json["items"] as? [String] else { return }

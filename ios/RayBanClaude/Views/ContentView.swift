@@ -930,7 +930,7 @@ struct ActionConfirmationCard: View {
     private var icon: String {
         switch confirmation.kind {
         case .call: return "phone.fill"
-        case .message: return "message.fill"
+        case .message, .whatsApp: return "message.fill"
         case .navigate: return "map.fill"
         }
     }
@@ -943,6 +943,9 @@ struct ActionConfirmationCard: View {
                 .foregroundStyle(Color.hudOK)
                 .hudGlow(.hudOK, radius: 4)
             if case .message(let text) = confirmation.kind {
+                Text("“\(text)”").font(.caption).foregroundStyle(Color.hudInk).lineLimit(3)
+            }
+            if case .whatsApp(let text?) = confirmation.kind {
                 Text("“\(text)”").font(.caption).foregroundStyle(Color.hudInk).lineLimit(3)
             }
             ForEach(confirmation.options) { option in

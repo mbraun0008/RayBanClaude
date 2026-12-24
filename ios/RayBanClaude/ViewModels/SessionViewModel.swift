@@ -88,6 +88,8 @@ final class SessionViewModel: ObservableObject {
     /// Route of the question currently being processed
     private var processingRoute: Route = .none
 
+    /// Interpreter: wait this long for the other person to speak
+    private let interpreterTimeout: TimeInterval = 20
     /// Without a delivery confirmation, a message counts as lost after this time
     private let ackTimeout: UInt64 = 10_000_000_000
     /// Without a reply from Claude, "Thinking" ends after this time
@@ -293,7 +295,10 @@ final class SessionViewModel: ObservableObject {
 
     private func setupSpeechCallbacks() {
         speechManager.onSpeechPause = { [weak self] text in
-            Task { await self?.handleUserSpeech(text) }
+            guard let self else { return }
+            // Another person in another language: mark it, so Claude translates instead of obeying
+            let language = self.speechManager.takeInterpreterLanguage()
+            Task { await self.handleUserSpeech(language.map { "[Interpreter \($0)] \(text)" } ?? text) }
         }
         speechManager.onVoiceNote = { [weak self] note in
             self?.transcript.append(TranscriptMessage(role: .system, text: "🔈 [build \(Self.buildNumber)] \(note)"))
@@ -305,7 +310,9 @@ final class SessionViewModel: ObservableObject {
         speechManager.onSpeechFinished = { [weak self] in
             guard let self, self.state == .speaking else { return }
             // canTalk instead of isConnected – otherwise there was never a follow-up without a PC (direct)
-            if self.config.autoListen && self.canTalk {
+            if self.speechManager.interpreterPending && self.canTalk {
+                self.startListening(noSpeechTimeout: self.interpreterTimeout)
+            } else if self.config.autoListen && self.canTalk {
                 // Wait briefly for a follow-up – with the wake word, return to standby afterwards
                 self.startListening(noSpeechTimeout: self.config.wakeWordEnabled ? self.followUpTimeout : nil)
             } else {
@@ -314,12 +321,14 @@ final class SessionViewModel: ObservableObject {
         }
         // Listening ended without a command (silence, error) → back to standby
         speechManager.onListeningStopped = { [weak self] _ in
+            _ = self?.speechManager.takeInterpreterLanguage() // nobody spoke
             guard let self, self.state == .listening else { return }
             self.goIdle()
         }
     }
 
     private func setupPhoneActions() {
+        phoneActions.interpret = { [weak self] language in self?.speechManager.prepareInterpreter(language) ?? false }
         phoneActions.latestPhoto = { [weak self] in
             guard let self else { return nil }
             if let recent = self.lastPhoto, Date().timeIntervalSince(recent.date) < self.lastPhotoValidity {
@@ -730,7 +739,8 @@ final class SessionViewModel: ObservableObject {
                 text: input["text"] as? String,
                 destination: input["destination"] as? String,
                 volumePercent: input["volume_percent"] as? Int,
-                volumeChange: input["volume_change"] as? Int
+                volumeChange: input["volume_change"] as? Int,
+                language: input["language"] as? String
             )
             let result = await phoneActions.handle(action)
             transcript.append(TranscriptMessage(role: .system, text: (result.ok ? "📱 " : "⚠️ ") + result.message))
@@ -947,8 +957,8 @@ final class SessionViewModel: ObservableObject {
         }
     }
 
-    private static let yesWords = ["ja", "jawohl", "jo", "erlauben", "erlaube", "okay", "ok", "klar", "mach", "yes", "gerne", "anrufen", "senden", "los", "yeah", "yep", "sure", "allow", "approve", "go", "call", "send", "please", "sí", "si", "dale", "claro", "listo", "permitir", "permito", "aprobar", "llamar", "enviar", "manda", "mandá", "vale", "adelante", "bueno"]
-    private static let noWords = ["nein", "nö", "ne", "nicht", "ablehnen", "lehne", "stopp", "stop", "no", "abbrechen", "nope", "deny", "reject", "cancel", "never", "nop", "nunca", "cancelar", "cancela", "cancelá", "rechazar", "rechaza", "detente", "basta"]
+    private static let yesWords = ["oui", "ouais", "accord", "confirme", "confirmé", "ja", "jawohl", "jo", "erlauben", "erlaube", "okay", "ok", "klar", "mach", "yes", "gerne", "anrufen", "senden", "los", "yeah", "yep", "sure", "allow", "approve", "go", "call", "send", "please", "sí", "si", "dale", "claro", "listo", "permitir", "permito", "aprobar", "llamar", "enviar", "manda", "mandá", "vale", "adelante", "bueno"]
+    private static let noWords = ["non", "pas", "annule", "annuler", "arrête", "nein", "nö", "ne", "nicht", "ablehnen", "lehne", "stopp", "stop", "no", "abbrechen", "nope", "deny", "reject", "cancel", "never", "nop", "nunca", "cancelar", "cancela", "cancelá", "rechazar", "rechaza", "detente", "basta"]
 
     /// Read "yes"/"no" from a spoken answer (nil = unclear)
     static func interpretYesNo(_ text: String) -> Bool? {

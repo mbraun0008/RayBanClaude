@@ -14,6 +14,7 @@ import UserNotifications
 struct PhoneAction: Identifiable {
     enum Kind: String {
         case timer, alarm, cancel_timer, call, message, navigate, reminder, save_photo, record_video, battery, volume, location
+        case whatsapp, interpret
     }
 
     let id: String
@@ -31,6 +32,8 @@ struct PhoneAction: Identifiable {
     var volumePercent: Int?
     /// Volume: change in percentage points (-100…100)
     var volumeChange: Int?
+    /// Interpret: language of the other person, e.g. “en-US”
+    var language: String?
 }
 
 struct RunningTimer: Identifiable, Equatable {
@@ -51,6 +54,7 @@ struct ActionConfirmation: Identifiable, Equatable {
     enum Kind: Equatable {
         case call
         case message(text: String)
+        case whatsApp(text: String?)
         case navigate
     }
 
@@ -91,6 +95,8 @@ final class PhoneActionHandler: NSObject, ObservableObject {
     var glassesBattery: (() async -> GlassesBattery?)?
     /// Records a video of the given length from the current camera and saves it to Photos – for record_video
     var recordVideo: ((Int) async -> ActionResult)?
+    /// Listen to the next sentence in this language (false = not available) – for interpret
+    var interpret: ((String) -> Bool)?
     /// Memory for “Remember where I parked”
     weak var memory: MemoryStore?
 
@@ -151,6 +157,13 @@ final class PhoneActionHandler: NSObject, ObservableObject {
             }
             let minutes = Int(Date().timeIntervalSince(measuredAt) / 60)
             return ActionResult(ok: true, message: "Glasses not connected right now. Last known battery: \(battery.level) %, \(minutes) min ago")
+        case .whatsapp:
+            return await prepareContactAction(action, kind: .whatsApp(text: action.text), verb: "WhatsApp")
+        case .interpret:
+            guard let language = action.language, interpret?(language) == true else {
+                return ActionResult(ok: false, message: "This iPhone cannot recognize that language")
+            }
+            return ActionResult(ok: true, message: "After your next spoken reply the phone listens to one sentence in \(language)")
         case .volume:
             return await VolumeControl.shared.apply(percent: action.volumePercent, change: action.volumeChange)
         case .record_video:
@@ -351,7 +364,11 @@ final class PhoneActionHandler: NSObject, ObservableObject {
     // MARK: Call and message
 
     private func prepareContactAction(_ action: PhoneAction, kind: ActionConfirmation.Kind, verb: String) async -> ActionResult {
+        var needsCountryCode = false
+        if case .whatsApp = kind { needsCountryCode = true }
+        let countryCodeMissing = ActionResult(ok: false, message: "WhatsApp needs the number with its country code, e.g. +33 …")
         if let number = action.number, !number.isEmpty {
+            if needsCountryCode, Self.internationalDigits(number) == nil { return countryCodeMissing }
             confirmation = ActionConfirmation(kind: kind, title: "\(verb) \(number)?", options: [.init(label: number, value: number)])
             return ActionResult(ok: true, message: "Confirmation shown on the iPhone: \(verb) the given number")
         }
@@ -361,8 +378,12 @@ final class PhoneActionHandler: NSObject, ObservableObject {
         guard granted else {
             return ActionResult(ok: false, message: "No access to Contacts – allow it in iOS Settings for RayBan Claude")
         }
-        let options = await Self.findNumbers(for: name, in: contactStore)
+        var options = await Self.findNumbers(for: name, in: contactStore)
         guard !options.isEmpty else { return ActionResult(ok: false, message: "No contact “\(name)” with a phone number found") }
+        if needsCountryCode {
+            options = options.filter { Self.internationalDigits($0.value) != nil }
+            guard !options.isEmpty else { return countryCodeMissing }
+        }
 
         confirmation = ActionConfirmation(kind: kind, title: "\(verb) \(name)?", options: options)
         // Only names and number type go to Claude – no phone numbers
@@ -389,6 +410,20 @@ final class PhoneActionHandler: NSObject, ObservableObject {
         }.value
     }
 
+    /// Country codes for contacts saved without one (“06 …”), by the region set on the iPhone
+    private static let callingCodes = [
+        "FR": "33", "BE": "32", "CH": "41", "LU": "352", "DE": "49", "AT": "43", "GB": "44", "NL": "31", "RS": "381",
+    ]
+
+    /// WhatsApp needs the number with its country code, digits only. nil = country unknown
+    static func internationalDigits(_ number: String, region: String? = Locale.current.region?.identifier) -> String? {
+        let digits = number.filter { ("0"..."9").contains($0) }
+        if number.trimmingCharacters(in: .whitespaces).hasPrefix("+") { return digits.isEmpty ? nil : digits }
+        if digits.hasPrefix("00") { return String(digits.dropFirst(2)) }
+        guard digits.hasPrefix("0"), let code = region.flatMap({ callingCodes[$0] }) else { return nil }
+        return code + digits.dropFirst()
+    }
+
     // MARK: Confirming
 
     func confirm(_ option: ActionConfirmation.Option) {
@@ -404,6 +439,11 @@ final class PhoneActionHandler: NSObject, ObservableObject {
             } else if let url = URL(string: "sms:\(option.value.filter { $0.isNumber || $0 == "+" })") {
                 UIApplication.shared.open(url)
             }
+        case .whatsApp(let text):
+            guard let digits = Self.internationalDigits(option.value) else { return }
+            var comps = URLComponents(string: "https://wa.me/\(digits)")
+            if let text, !text.isEmpty { comps?.queryItems = [URLQueryItem(name: "text", value: text)] }
+            if let url = comps?.url { UIApplication.shared.open(url) }
         case .navigate:
             var comps = URLComponents(string: "https://maps.apple.com/")
             comps?.queryItems = [URLQueryItem(name: "daddr", value: option.value)]

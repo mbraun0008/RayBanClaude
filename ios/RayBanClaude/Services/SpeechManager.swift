@@ -142,6 +142,11 @@ final class SpeechManager: NSObject, ObservableObject {
     private let sink = RecognitionSink()
     private var tapInstalled = false
     private var languageCode: String = ClaudeConfig.defaultLanguage
+    /// Interpreter: recognizer for one sentence in another language, used by the next `.command` listening
+    private var interpreter: (language: String, recognizer: SFSpeechRecognizer)?
+    /// The current (or last) listening used the interpreter's language
+    private var isInterpreting = false
+    var interpreterPending: Bool { interpreter != nil }
 
     private var elevenLabsClient: ElevenLabsTTSClient?
     private var elevenLabsVoiceId: String = ElevenLabsVoice.allVoices[0].id
@@ -184,6 +189,19 @@ final class SpeechManager: NSObject, ObservableObject {
         speechRecognizer = SFSpeechRecognizer(locale: Locale(identifier: code))
     }
 
+    /// Listen to the next sentence in this language. false = not available on this iPhone
+    func prepareInterpreter(_ code: String) -> Bool {
+        guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: code)), recognizer.isAvailable else { return false }
+        interpreter = (code, recognizer)
+        return true
+    }
+
+    /// Language of the sentence just heard (nil = the user's own language). Ends the interpreter either way.
+    func takeInterpreterLanguage() -> String? {
+        defer { interpreter = nil; isInterpreting = false }
+        return isInterpreting ? interpreter?.language : nil
+    }
+
     func configureElevenLabs(apiKey: String, voiceId: String) {
         elevenLabsClient = apiKey.isEmpty ? nil : ElevenLabsTTSClient(apiKey: apiKey)
         elevenLabsVoiceId = voiceId
@@ -221,7 +239,8 @@ final class SpeechManager: NSObject, ObservableObject {
         if isSpeaking { stopSpeaking() }
         stopListening()
 
-        guard let recognizer = speechRecognizer, recognizer.isAvailable else {
+        isInterpreting = mode == .command && interpreter != nil
+        guard let recognizer = isInterpreting ? interpreter?.recognizer : speechRecognizer, recognizer.isAvailable else {
             throw SpeechError.recognizerUnavailable(languageCode)
         }
         try ensureEngineRunning()

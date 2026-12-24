@@ -107,6 +107,20 @@ describe('volume phone action', () => {
   })
 })
 
+describe('whatsapp and interpret phone actions', () => {
+  test('whatsapp needs a contact or number, text is optional', async () => {
+    const { buildPhoneAction } = await import('../lib/phone-actions.ts')
+    expect(buildPhoneAction({ action: 'whatsapp', contact: 'Mama' }).contact).toBe('Mama')
+    expect(() => buildPhoneAction({ action: 'whatsapp' })).toThrow()
+  })
+  test('interpret accepts only listed languages', async () => {
+    const { buildPhoneAction } = await import('../lib/phone-actions.ts')
+    expect(buildPhoneAction({ action: 'interpret', language: 'en-US' }).language).toBe('en-US')
+    expect(() => buildPhoneAction({ action: 'interpret', language: 'xx' })).toThrow()
+    expect(() => buildPhoneAction({ action: 'interpret' })).toThrow()
+  })
+})
+
 describe('record_video phone action', () => {
   test('defaults to 15 s and validates the range', async () => {
     const { buildPhoneAction, MAX_VIDEO_SECONDS } = await import('../lib/phone-actions.ts')

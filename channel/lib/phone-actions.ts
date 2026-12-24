@@ -1,6 +1,6 @@
 /**
  * Actions Claude can trigger on the iPhone (`phone_action` tool):
- * timer, alarm, cancel timer, call, message, navigation, reminder,
+ * timer, alarm, cancel timer, call, message, WhatsApp, interpreter, navigation, reminder,
  * save photo to the library, volume, location (also "remember where I parked").
  *
  * Every action is validated here via an allowlist. Calls, messages and navigation
@@ -11,7 +11,8 @@ import { CLOCK_TIME, ISO_DATE, PHONE } from './patterns.ts'
 import { cleanText } from './validate.ts'
 
 export const PHONE_ACTIONS = [
-  'timer', 'alarm', 'cancel_timer', 'call', 'message', 'navigate', 'reminder', 'save_photo', 'record_video', 'battery', 'volume', 'location',
+  'timer', 'alarm', 'cancel_timer', 'call', 'message', 'whatsapp', 'navigate', 'reminder', 'save_photo', 'record_video', 'battery',
+  'volume', 'interpret', 'location',
 ] as const
 export type PhoneActionName = (typeof PHONE_ACTIONS)[number]
 
@@ -25,6 +26,11 @@ export const MIN_VIDEO_SECONDS = 1
 export const MAX_VIDEO_SECONDS = 60
 const DEFAULT_VIDEO_SECONDS = 15
 const MAX_VOLUME_PERCENT = 100
+/** Languages the interpreter can listen to (Apple's speech recognition decides on the phone whether it has them) */
+export const INTERPRETER_LANGUAGES = [
+  'en-US', 'fr-FR', 'es-ES', 'it-IT', 'de-DE', 'pt-PT', 'nl-NL', 'pl-PL', 'ro-RO', 'hr-HR', 'el-GR', 'tr-TR',
+  'ru-RU', 'uk-UA', 'ar-SA', 'he-IL', 'hi-IN', 'th-TH', 'vi-VN', 'zh-CN', 'ja-JP', 'ko-KR',
+] as const
 
 /** Sanitised payload sent to the app (known fields only). */
 export interface PhoneActionPayload {
@@ -39,6 +45,7 @@ export interface PhoneActionPayload {
   readonly destination?: string
   readonly volume_percent?: number
   readonly volume_change?: number
+  readonly language?: string
 }
 
 /** Error with a message Claude can understand directly and relay to the user. */
@@ -93,6 +100,12 @@ const BUILDERS: Readonly<Record<PhoneActionName, (args: Args) => PhoneActionPayl
     if (!text) throw new PhoneActionError('text is required')
     return { action: 'message', ...requireContactOrNumber(args), text }
   },
+  whatsapp: args => ({ action: 'whatsapp', ...requireContactOrNumber(args), text: optionalText(args.text, MAX_MESSAGE_CHARS) }),
+  interpret: args => {
+    const language = INTERPRETER_LANGUAGES.find(code => code === args.language)
+    if (!language) throw new PhoneActionError(`language must be one of ${INTERPRETER_LANGUAGES.join(', ')}`)
+    return { action: 'interpret', language }
+  },
   navigate: args => {
     const destination = optionalText(args.destination, MAX_DESTINATION_CHARS)
     if (!destination) throw new PhoneActionError('destination is required')
@@ -144,6 +157,8 @@ export const PHONE_ACTION_TOOL = {
     'read the battery level of the glasses (battery – "how much battery do the glasses have?"),',
     'set the volume (volume – "volume to maximum" → volume_percent 100, "louder" / "plus fort" → volume_change 20,',
     '"quieter" → volume_change -20; without both it only reads the current volume),',
+    'open a WhatsApp chat (whatsapp – contact or number, optional text; the user sends or taps the call button themselves,',
+    'an app cannot start a WhatsApp call), listen to ONE sentence of another person in another language (interpret, language),',
     'record a video with the glasses and save it to the photo library (record_video – "film this" / "filme",',
     `duration_seconds ${MIN_VIDEO_SECONDS}–${MAX_VIDEO_SECONDS}, default ${DEFAULT_VIDEO_SECONDS}; with sound),`,
     'or get the current location (location – "wo bin ich?"; with label it is also remembered, e.g.',
@@ -160,10 +175,11 @@ export const PHONE_ACTION_TOOL = {
       time: { type: 'string', description: 'alarm/reminder: local time HH:MM (24 h); alarm = next occurrence' },
       date: { type: 'string', description: 'reminder: day as YYYY-MM-DD (omit for today/next occurrence of time)' },
       label: { type: 'string', description: 'timer/alarm: short name, e.g. "Nudeln"; cancel_timer: which one (empty = all); location: name to remember the place by' },
-      contact: { type: 'string', description: 'call/message: contact name as spoken by the user' },
-      number: { type: 'string', description: 'call/message: phone number, only if the user said one' },
-      text: { type: 'string', description: 'message: the message text; reminder: what to remind of' },
+      contact: { type: 'string', description: 'call/message/whatsapp: contact name as spoken by the user' },
+      number: { type: 'string', description: 'call/message/whatsapp: phone number, only if the user said one' },
+      text: { type: 'string', description: 'message/whatsapp: the message text; reminder: what to remind of' },
       destination: { type: 'string', description: 'navigate: address or place' },
+      language: { type: 'string', enum: [...INTERPRETER_LANGUAGES], description: 'interpret: language the other person speaks' },
       volume_percent: { type: 'integer', description: 'volume: new volume in percent (0–100)' },
       volume_change: { type: 'integer', description: 'volume: change relative to the current volume in percentage points (-100 to 100)' },
     },
