@@ -92,6 +92,21 @@ describe('Queued facts (Claude app → glasses)', () => {
   })
 })
 
+describe('volume phone action', () => {
+  test('takes an absolute or a relative volume, or none to read it', async () => {
+    const { buildPhoneAction } = await import('../lib/phone-actions.ts')
+    expect(buildPhoneAction({ action: 'volume', volume_percent: 100 }).volume_percent).toBe(100)
+    expect(buildPhoneAction({ action: 'volume', volume_change: -20 }).volume_change).toBe(-20)
+    expect(buildPhoneAction({ action: 'volume' }).action).toBe('volume')
+  })
+  test('rejects values out of range and both at once', async () => {
+    const { buildPhoneAction } = await import('../lib/phone-actions.ts')
+    expect(() => buildPhoneAction({ action: 'volume', volume_percent: 101 })).toThrow()
+    expect(() => buildPhoneAction({ action: 'volume', volume_change: -101 })).toThrow()
+    expect(() => buildPhoneAction({ action: 'volume', volume_percent: 50, volume_change: 10 })).toThrow()
+  })
+})
+
 describe('record_video phone action', () => {
   test('defaults to 15 s and validates the range', async () => {
     const { buildPhoneAction, MAX_VIDEO_SECONDS } = await import('../lib/phone-actions.ts')

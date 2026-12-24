@@ -280,11 +280,11 @@ final class DirectClaudeClient {
         var tools: [[String: Any]] = [
             [
                 "name": "phone_action",
-                "description": "Do something on the user's iPhone: timer, alarm, cancel timers, phone call, text message, navigation, reminder (Reminders app), save_photo (save the photo you just saw to the photo library – for \"take a photo\"), battery (battery level of the glasses), record_video (film with the glasses for duration_seconds, 1–60, default 15, and save the video to the photo library – for \"film this\"), location (\"where am I?\"; with label also remembered, e.g. \"car parked\"). For call/message pass the contact name as the user said it; the phone looks it up locally. Calls, messages and navigation are confirmed by the user.",
+                "description": "Do something on the user's iPhone: timer, alarm, cancel timers, phone call, text message, navigation, reminder (Reminders app), save_photo (save the photo you just saw to the photo library – for \"take a photo\"), battery (battery level of the glasses), volume (volume_percent 100 for \"maximum\", volume_change 20 / -20 for louder / quieter, neither to read it), record_video (film with the glasses for duration_seconds, 1–60, default 15, and save the video to the photo library – for \"film this\"), location (\"where am I?\"; with label also remembered, e.g. \"car parked\"). For call/message pass the contact name as the user said it; the phone looks it up locally. Calls, messages and navigation are confirmed by the user.",
                 "input_schema": [
                     "type": "object",
                     "properties": [
-                        "action": ["type": "string", "enum": ["timer", "alarm", "cancel_timer", "call", "message", "navigate", "reminder", "save_photo", "record_video", "battery", "location"]],
+                        "action": ["type": "string", "enum": ["timer", "alarm", "cancel_timer", "call", "message", "navigate", "reminder", "save_photo", "record_video", "battery", "volume", "location"]],
                         "duration_seconds": ["type": "integer", "description": "timer: duration in seconds; record_video: video length in seconds (1–60)"],
                         "time": ["type": "string", "description": "alarm/reminder: local time HH:MM (24 h)"],
                         "date": ["type": "string", "description": "reminder: day as YYYY-MM-DD (omit for today/next occurrence)"],
@@ -293,6 +293,8 @@ final class DirectClaudeClient {
                         "number": ["type": "string", "description": "call/message: phone number if the user said one"],
                         "text": ["type": "string", "description": "message: text to send; reminder: what to remind of"],
                         "destination": ["type": "string", "description": "navigate: address or place"],
+                        "volume_percent": ["type": "integer", "description": "volume: new volume in percent (0–100)"],
+                        "volume_change": ["type": "integer", "description": "volume: change in percentage points (-100 to 100)"],
                     ],
                     "required": ["action"],
                 ],

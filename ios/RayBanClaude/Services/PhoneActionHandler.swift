@@ -13,7 +13,7 @@ import UserNotifications
 /// Action that Claude triggers on the iPhone via the `phone_action` tool
 struct PhoneAction: Identifiable {
     enum Kind: String {
-        case timer, alarm, cancel_timer, call, message, navigate, reminder, save_photo, record_video, battery, location
+        case timer, alarm, cancel_timer, call, message, navigate, reminder, save_photo, record_video, battery, volume, location
     }
 
     let id: String
@@ -27,6 +27,10 @@ struct PhoneAction: Identifiable {
     var number: String?
     var text: String?
     var destination: String?
+    /// Volume: new value (0–100)
+    var volumePercent: Int?
+    /// Volume: change in percentage points (-100…100)
+    var volumeChange: Int?
 }
 
 struct RunningTimer: Identifiable, Equatable {
@@ -147,6 +151,8 @@ final class PhoneActionHandler: NSObject, ObservableObject {
             }
             let minutes = Int(Date().timeIntervalSince(measuredAt) / 60)
             return ActionResult(ok: true, message: "Glasses not connected right now. Last known battery: \(battery.level) %, \(minutes) min ago")
+        case .volume:
+            return await VolumeControl.shared.apply(percent: action.volumePercent, change: action.volumeChange)
         case .record_video:
             guard let recordVideo else { return ActionResult(ok: false, message: "Video recording not available") }
             return await recordVideo(action.durationSeconds ?? VideoClipRecorder.defaultVideoSeconds)

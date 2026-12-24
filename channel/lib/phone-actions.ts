@@ -1,7 +1,7 @@
 /**
  * Actions Claude can trigger on the iPhone (`phone_action` tool):
  * timer, alarm, cancel timer, call, message, navigation, reminder,
- * save photo to the library, location (also "remember where I parked").
+ * save photo to the library, volume, location (also "remember where I parked").
  *
  * Every action is validated here via an allowlist. Calls, messages and navigation
  * are always confirmed by the user on the iPhone – Claude cannot trigger anything secretly.
@@ -11,7 +11,7 @@ import { CLOCK_TIME, ISO_DATE, PHONE } from './patterns.ts'
 import { cleanText } from './validate.ts'
 
 export const PHONE_ACTIONS = [
-  'timer', 'alarm', 'cancel_timer', 'call', 'message', 'navigate', 'reminder', 'save_photo', 'record_video', 'battery', 'location',
+  'timer', 'alarm', 'cancel_timer', 'call', 'message', 'navigate', 'reminder', 'save_photo', 'record_video', 'battery', 'volume', 'location',
 ] as const
 export type PhoneActionName = (typeof PHONE_ACTIONS)[number]
 
@@ -24,6 +24,7 @@ const MAX_REMINDER_CHARS = 200
 export const MIN_VIDEO_SECONDS = 1
 export const MAX_VIDEO_SECONDS = 60
 const DEFAULT_VIDEO_SECONDS = 15
+const MAX_VOLUME_PERCENT = 100
 
 /** Sanitised payload sent to the app (known fields only). */
 export interface PhoneActionPayload {
@@ -36,6 +37,8 @@ export interface PhoneActionPayload {
   readonly number?: string
   readonly text?: string
   readonly destination?: string
+  readonly volume_percent?: number
+  readonly volume_change?: number
 }
 
 /** Error with a message Claude can understand directly and relay to the user. */
@@ -50,6 +53,15 @@ type Args = Readonly<Record<string, unknown>>
 
 function optionalText(raw: unknown, max: number): string | undefined {
   return cleanText(raw, max) || undefined
+}
+
+function optionalInteger(name: string, raw: unknown, min: number, max: number): number | undefined {
+  if (raw === undefined) return undefined
+  const value = Number(raw)
+  if (!Number.isInteger(value) || value < min || value > max) {
+    throw new PhoneActionError(`${name} must be an integer between ${min} and ${max}`)
+  }
+  return value
 }
 
 function requireContactOrNumber(args: Args): Pick<PhoneActionPayload, 'contact' | 'number'> {
@@ -97,6 +109,12 @@ const BUILDERS: Readonly<Record<PhoneActionName, (args: Args) => PhoneActionPayl
   },
   save_photo: () => ({ action: 'save_photo' }),
   battery: () => ({ action: 'battery' }),
+  volume: args => {
+    const percent = optionalInteger('volume_percent', args.volume_percent, 0, MAX_VOLUME_PERCENT)
+    const change = optionalInteger('volume_change', args.volume_change, -MAX_VOLUME_PERCENT, MAX_VOLUME_PERCENT)
+    if (percent !== undefined && change !== undefined) throw new PhoneActionError('give either volume_percent or volume_change, not both')
+    return { action: 'volume', volume_percent: percent, volume_change: change }
+  },
   record_video: args => {
     const seconds = args.duration_seconds === undefined ? DEFAULT_VIDEO_SECONDS : Number(args.duration_seconds)
     if (!Number.isInteger(seconds) || seconds < MIN_VIDEO_SECONDS || seconds > MAX_VIDEO_SECONDS) {
@@ -124,6 +142,8 @@ export const PHONE_ACTION_TOOL = {
     'prepare a text message, start navigation, add a reminder (iOS Reminders app), save the last photo',
     'to the photo library (save_photo – when the user says "mach ein Foto" / "speicher das Foto"),',
     'read the battery level of the glasses (battery – "how much battery do the glasses have?"),',
+    'set the volume (volume – "volume to maximum" → volume_percent 100, "louder" / "plus fort" → volume_change 20,',
+    '"quieter" → volume_change -20; without both it only reads the current volume),',
     'record a video with the glasses and save it to the photo library (record_video – "film this" / "filme",',
     `duration_seconds ${MIN_VIDEO_SECONDS}–${MAX_VIDEO_SECONDS}, default ${DEFAULT_VIDEO_SECONDS}; with sound),`,
     'or get the current location (location – "wo bin ich?"; with label it is also remembered, e.g.',
@@ -144,6 +164,8 @@ export const PHONE_ACTION_TOOL = {
       number: { type: 'string', description: 'call/message: phone number, only if the user said one' },
       text: { type: 'string', description: 'message: the message text; reminder: what to remind of' },
       destination: { type: 'string', description: 'navigate: address or place' },
+      volume_percent: { type: 'integer', description: 'volume: new volume in percent (0–100)' },
+      volume_change: { type: 'integer', description: 'volume: change relative to the current volume in percentage points (-100 to 100)' },
     },
     required: ['action'],
   },

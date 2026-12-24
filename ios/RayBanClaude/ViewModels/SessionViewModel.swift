@@ -728,7 +728,9 @@ final class SessionViewModel: ObservableObject {
                 contact: input["contact"] as? String,
                 number: input["number"] as? String,
                 text: input["text"] as? String,
-                destination: input["destination"] as? String
+                destination: input["destination"] as? String,
+                volumePercent: input["volume_percent"] as? Int,
+                volumeChange: input["volume_change"] as? Int
             )
             let result = await phoneActions.handle(action)
             transcript.append(TranscriptMessage(role: .system, text: (result.ok ? "📱 " : "⚠️ ") + result.message))
