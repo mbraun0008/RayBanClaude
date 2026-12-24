@@ -139,6 +139,14 @@ final class RayBanManager: NSObject, ObservableObject, FrameSource {
     private let pollInterval: UInt64 = 100_000_000             // 0.1 s
     /// Wait at most this long for the SDK to list the paired glasses
     private let deviceListTimeout: TimeInterval = 3
+    /// Wait at most this long for the battery level once the glasses are connected
+    private let batteryReadTimeout: TimeInterval = 3
+    /// Give up on a fresh battery reading after this long (the PC waits 25 s for an answer)
+    private let batteryTotalTimeout: TimeInterval = 18
+    /// The connection attempt for a battery reading is over (successful or not)
+    private var batteryConnectFinished = false
+    private static let lastBatteryLevelKey = "glassesLastBatteryLevel"
+    private static let lastBatteryDateKey = "glassesLastBatteryDate"
     /// Only attach inputs once the glasses are really connected (wait at most this long)
     private let deviceArrivalTimeout: TimeInterval = 10
     /// Pause before (re)attaching the inputs – value from Meta's BirdSpotter example
@@ -951,11 +959,67 @@ final class RayBanManager: NSObject, ObservableObject, FrameSource {
         }.store(in: deviceTokens)
     }
 
+    /// Battery level for "how much battery?". The SDK only knows it while the glasses are connected to the app,
+    /// so without a photo or video before it was unknown: connect briefly if needed, otherwise
+    /// fall back to the last known level with its time.
+    func readBattery() async -> GlassesBattery? {
+        guard WearablesSupport.isConfigured, isRegistered else { return lastKnownBattery }
+        if let level = currentBattery() { return GlassesBattery(level: level, measuredAt: nil) }
+        guard isArmed else { return lastKnownBattery }
+        let hadSession = deviceSession != nil || sessionTask != nil
+        batteryConnectFinished = false
+        Task { [weak self] in
+            _ = await self?.startedSession()
+            self?.batteryConnectFinished = true
+        }
+        var level: Int?
+        let deadline = Date().addingTimeInterval(batteryTotalTimeout)
+        var connectedAt: Date?
+        while Date() < deadline {
+            level = currentBattery()
+            if level != nil { break }
+            if deviceSession?.state == .started {
+                let since = connectedAt ?? Date()
+                connectedAt = since
+                if Date().timeIntervalSince(since) > batteryReadTimeout { break }
+            } else if batteryConnectFinished {
+                break // glasses not reachable
+            }
+            try? await Task.sleep(nanoseconds: pollInterval)
+        }
+        // Close what was only opened for this – unless a photo, video or the gestures use it by now
+        if !hadSession, !gesturesEnabled, camera == nil, startTask == nil, isArmed {
+            cancelPendingWork()
+            teardown(status: .standby)
+        }
+        return level.map { GlassesBattery(level: $0, measuredAt: nil) } ?? lastKnownBattery
+    }
+
+    /// Level reported by connected glasses right now
+    private func currentBattery() -> Int? {
+        let devices = wearables.devices.compactMap { wearables.deviceForIdentifier($0) }
+        guard let level = devices.first(where: { $0.linkState == .connected && $0.batteryLevel != nil })?.batteryLevel else { return nil }
+        batteryLevel = level
+        rememberBattery(level)
+        return level
+    }
+
+    private func rememberBattery(_ level: Int) {
+        UserDefaults.standard.set(level, forKey: Self.lastBatteryLevelKey)
+        UserDefaults.standard.set(Date(), forKey: Self.lastBatteryDateKey)
+    }
+
+    private var lastKnownBattery: GlassesBattery? {
+        guard let date = UserDefaults.standard.object(forKey: Self.lastBatteryDateKey) as? Date else { return nil }
+        return GlassesBattery(level: UserDefaults.standard.integer(forKey: Self.lastBatteryLevelKey), measuredAt: date)
+    }
+
     private func apply(_ state: DeviceState) {
         // Temples open again or glasses reconnected → rebuild the gesture session
         let returned = (state.hingeState == .open && hingesOpen == false)
             || (state.linkState == .connected && !hasActiveDevice)
         batteryLevel = state.batteryLevel
+        if let level = state.batteryLevel, state.linkState == .connected { rememberBattery(level) }
         hasActiveDevice = state.linkState == .connected
         switch state.hingeState {
         case .open: hingesOpen = true

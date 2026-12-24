@@ -83,8 +83,8 @@ final class PhoneActionHandler: NSObject, ObservableObject {
     var onTimerFired: ((RunningTimer) -> Void)?
     /// Returns the photo Claude just saw (or takes a new one) – for save_photo
     var latestPhoto: (() async -> Data?)?
-    /// Battery level of the glasses (nil = unknown / not connected) – for battery
-    var glassesBattery: (() -> Int?)?
+    /// Battery level of the glasses (nil = never known) – for battery
+    var glassesBattery: (() async -> GlassesBattery?)?
     /// Records a video of the given length from the current camera and saves it to Photos – for record_video
     var recordVideo: ((Int) async -> ActionResult)?
     /// Memory for “Remember where I parked”
@@ -139,10 +139,14 @@ final class PhoneActionHandler: NSObject, ObservableObject {
         case .save_photo:
             return await savePhoto()
         case .battery:
-            guard let level = glassesBattery?() else {
+            guard let battery = await glassesBattery?() else {
                 return ActionResult(ok: false, message: "Glasses battery unknown – are the glasses connected?")
             }
-            return ActionResult(ok: true, message: "Glasses battery: \(level) %")
+            guard let measuredAt = battery.measuredAt else {
+                return ActionResult(ok: true, message: "Glasses battery: \(battery.level) %")
+            }
+            let minutes = Int(Date().timeIntervalSince(measuredAt) / 60)
+            return ActionResult(ok: true, message: "Glasses not connected right now. Last known battery: \(battery.level) %, \(minutes) min ago")
         case .record_video:
             guard let recordVideo else { return ActionResult(ok: false, message: "Video recording not available") }
             return await recordVideo(action.durationSeconds ?? VideoClipRecorder.defaultVideoSeconds)

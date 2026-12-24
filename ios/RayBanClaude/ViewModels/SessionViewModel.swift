@@ -327,7 +327,7 @@ final class SessionViewModel: ObservableObject {
             }
             return await self.takePhoto()
         }
-        phoneActions.glassesBattery = { [weak self] in self?.rayBanManager.batteryLevel }
+        phoneActions.glassesBattery = { [weak self] in await self?.rayBanManager.readBattery() }
         phoneActions.recordVideo = { [weak self] seconds in
             guard let self else { return ActionResult(ok: false, message: "App not available") }
             self.notice = "🎥 Recording video (\(seconds) s)"

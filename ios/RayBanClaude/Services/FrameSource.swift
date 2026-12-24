@@ -2,6 +2,12 @@ import Foundation
 import Combine
 import UIKit
 
+/// Battery level of the glasses. `measuredAt` is nil for a fresh reading, otherwise the time of the last known one.
+struct GlassesBattery {
+    let level: Int
+    let measuredAt: Date?
+}
+
 enum FrameSourceType: String, CaseIterable, Identifiable {
     case iPhone = "iPhone camera"
     case rayBan = "Ray-Ban Meta"
