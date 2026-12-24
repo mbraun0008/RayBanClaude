@@ -9,7 +9,7 @@ import UIKit
 /// - `contactSheet` – "watch what happens": samples a few frames over a few seconds and lays them out
 ///   in one JPEG grid, so Claude (which reads images, not videos) can follow the motion.
 ///
-/// The glasses stream runs at up to 24 frames/s in 720×1280 (see `RayBanManager.streamConfig`),
+/// The glasses stream runs at up to 30 frames/s in 720×1280 (see `RayBanManager.streamConfig`),
 /// so the video has that quality – the glasses' own recording button still makes better videos.
 @MainActor
 final class VideoClipRecorder {
@@ -37,7 +37,7 @@ final class VideoClipRecorder {
     static let defaultClipSeconds = 5
 
     /// Same rate as the glasses stream
-    private let framesPerSecond: Int32 = 24
+    private let framesPerSecond: Int32 = 30
     /// Look for a new picture more often than they arrive, so none is missed
     private let pollsPerFrame = 2.0
     /// Frames in a contact sheet for Claude (enough to see motion, small enough to stay one image)

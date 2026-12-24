@@ -112,7 +112,7 @@ final class RayBanManager: NSObject, ObservableObject, FrameSource {
     /// For photos only: according to Meta, `hvc1` also delivers with the iPhone locked (background) – `raw` only in the foreground.
     /// High resolution (720×1280) for better videos; the SDK lowers it by itself when Bluetooth is too slow.
     /// The photos themselves arrive at 1440×1080 either way.
-    private let streamConfig = StreamConfiguration(videoCodec: .hvc1, resolution: .high, frameRate: 24)
+    private let streamConfig = StreamConfiguration(videoCodec: .hvc1, resolution: .high, frameRate: 30)
     /// As in Meta's BirdSpotter example: touchpad and both buttons. The capture button alone
     /// reported “active” there but delivered nothing. “Back” belongs to the app – otherwise it ends the session.
     private let inputsConfig = InputsConfiguration(sources: [.captouch, .captureButton, .actionButton], consumeBack: true)
