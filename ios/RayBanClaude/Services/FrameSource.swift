@@ -48,6 +48,12 @@ protocol FrameSource: AnyObject {
     var latestImage: UIImage? { get }
     /// Start the live video and wait until frames arrive (for videos and clips)
     func ensureStreaming() async -> Bool
+    /// How many video frames arrived – for error messages
+    var frameDiagnostics: String? { get }
+}
+
+extension FrameSource {
+    var frameDiagnostics: String? { nil }
 }
 
 enum FrameSourceStatus: Equatable {

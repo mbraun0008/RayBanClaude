@@ -15,14 +15,14 @@ import UIKit
 final class VideoClipRecorder {
     enum RecorderError: LocalizedError {
         case cameraNotReady
-        case noFrames
+        case noFrames(String?)
         case writerFailed(String)
         case busy
 
         var errorDescription: String? {
             switch self {
             case .cameraNotReady: return "Camera not ready – are the glasses connected?"
-            case .noFrames: return "No video frames arrived from the camera"
+            case .noFrames(let details): return "No video pictures from the camera" + (details.map { " (\($0))" } ?? "")
             case .writerFailed(let reason): return "Video could not be written: \(reason)"
             case .busy: return "A video is already being recorded"
             }
@@ -112,7 +112,7 @@ final class VideoClipRecorder {
             try? await Task.sleep(nanoseconds: UInt64(frameInterval * 1_000_000_000))
         }
         let audioURL = audio?.stop()
-        guard let writer, let lastImage else { throw RecorderError.noFrames }
+        guard let writer, let lastImage else { throw RecorderError.noFrames(source.frameDiagnostics) }
         // Close on the last picture at the full length, even if the camera stopped sending early
         writer.append(lastImage, at: TimeInterval(seconds))
         try await writer.finish()
@@ -215,7 +215,7 @@ final class VideoClipRecorder {
             }
             source.prepareCapture()
         }
-        guard !frames.isEmpty else { throw RecorderError.noFrames }
+        guard !frames.isEmpty else { throw RecorderError.noFrames(source.frameDiagnostics) }
         guard let jpeg = renderSheet(frames) else { throw RecorderError.writerFailed("contact sheet") }
         return (jpeg, frames.count, duration)
     }

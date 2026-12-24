@@ -82,6 +82,9 @@ final class RayBanManager: NSObject, ObservableObject, FrameSource {
     private var inputsDrain: Task<Void, Never>?
     private var inputsAttachTask: Task<Void, Never>?
     private nonisolated let gate = FrameGate()
+    /// Decoder of the current (or last) camera – also counts the frames for error messages
+    private var frameDecoder: HEVCFrameDecoder?
+    var frameDiagnostics: String? { frameDecoder?.summary }
     private var photoWaiter: CheckedContinuation<Data?, Never>?
     /// Glasses are selected as the image source and ready (camera only starts on demand)
     private var isArmed = false
@@ -572,9 +575,11 @@ final class RayBanManager: NSObject, ObservableObject, FrameSource {
             }
         }.store(in: streamTokens)
 
+        let decoder = HEVCFrameDecoder()
+        frameDecoder = decoder
         stream.videoFramePublisher.listen { [weak self, gate] frame in
-            // Conversion off the main thread, only the result goes to the UI
-            guard let image = frame.makeUIImage() else { return }
+            // Decoding off the main thread, only the result goes to the UI
+            guard let image = decoder.image(from: frame.sampleBuffer, ready: frame.makeUIImage()) else { return }
             let jpeg = gate.jpegIfDue(image)
             Task { @MainActor [weak self] in
                 guard let self, self.camera === cam else { return }
