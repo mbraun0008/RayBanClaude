@@ -275,6 +275,17 @@ struct SettingsView: View {
                     Label("\(battery) %", systemImage: batteryIcon(battery)).font(.caption)
                 }
             }
+            if let battery = rayBanManager.lastBattery {
+                if rayBanManager.batteryLevel == nil, let measuredAt = battery.measuredAt {
+                    LabeledContent("Last known battery") {
+                        Text("\(battery.level) %, ") + Text(measuredAt, format: .dateTime.day().month().hour().minute())
+                    }
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    LabeledContent("Battery time left", value: "about \(battery.estimate.text)")
+                    Text("Estimate \(battery.estimate.basis)").font(.caption).foregroundStyle(.secondary)
+                }
+            }
             LabeledContent("Registration", value: rayBanManager.registrationLabel)
             LabeledContent("Microphone & voice", value: AudioSessionManager.shared.currentRouteLabel)
             if let open = rayBanManager.hingesOpen {

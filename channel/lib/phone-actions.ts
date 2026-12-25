@@ -154,7 +154,7 @@ export const PHONE_ACTION_TOOL = {
     "Do something on the user's iPhone: set a timer or alarm, cancel timers, start a phone call,",
     'prepare a text message, start navigation, add a reminder (iOS Reminders app), save the last photo',
     'to the photo library (save_photo – when the user says "mach ein Foto" / "speicher das Foto"),',
-    'read the battery level of the glasses (battery – "how much battery do the glasses have?"),',
+    'read the battery level of the glasses and the estimated time left (battery – "how much battery do the glasses have?", "how long will they last?"),',
     'set the volume (volume – "volume to maximum" → volume_percent 100, "louder" / "plus fort" → volume_change 20,',
     '"quieter" → volume_change -20; without both it only reads the current volume),',
     'open a WhatsApp chat (whatsapp – contact or number, optional text; the user sends or taps the call button themselves,',

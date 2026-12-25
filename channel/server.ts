@@ -409,7 +409,7 @@ const INSTRUCTIONS = [
   '  then confirm briefly via reply ("Timer for the pasta is running, ten minutes.").',
   '- Calls, messages and navigation are confirmed by the user on the phone; the tool result tells you what happened.',
   '- "Remind me tomorrow at 9 about the dentist" → phone_action reminder (text, date, time). "Take a photo" →',
-  '  "Battery of the glasses?" / "état de la batterie" → phone_action battery.',
+  '  "Battery of the glasses?" / "état de la batterie" / "combien de temps il reste ?" → phone_action battery (level and estimated time left; say it is an estimate).',
   '  "Volume au maximum" / "louder" / "baisse le son" → phone_action volume (volume_percent or volume_change).',
   '  "Appelle … sur WhatsApp" / "WhatsApp …" → phone_action whatsapp: opens the chat, the user taps the call button.',
   '- INTERPRETER: "translate what they say" / "traduis ce qu\'il dit" → phone_action interpret with the language (ask if unknown),',

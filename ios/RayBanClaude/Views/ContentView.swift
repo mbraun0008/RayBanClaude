@@ -846,11 +846,21 @@ struct BatteryBadge: View {
     @ObservedObject var rayBanManager: RayBanManager
 
     var body: some View {
-        if let battery = rayBanManager.batteryLevel {
-            Text("\(battery) %")
-                .font(.hudMono(11, weight: .medium))
-                .foregroundStyle(battery < 15 ? Color.hudBad : Color.hudInk)
-                .accessibilityLabel("Glasses battery \(battery) percent")
+        if let battery = rayBanManager.lastBattery {
+            // Two lines: the status bar has no room for more width
+            VStack(alignment: .leading, spacing: 0) {
+                Text("\(battery.level) %")
+                    .font(.hudMono(11, weight: .medium))
+                    .foregroundStyle(battery.level < 15 ? Color.hudBad : Color.hudInk)
+                Text(battery.estimate.shortText)
+                    .font(.hudMono(8, weight: .medium))
+                    .foregroundStyle(Color.hudInk)
+            }
+            .lineLimit(1)
+            .fixedSize()
+            .opacity(rayBanManager.batteryLevel == nil ? 0.5 : 1) // pale = last known, not connected right now
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Glasses battery \(battery.level) percent, about \(battery.estimate.text) left")
         }
     }
 }

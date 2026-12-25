@@ -41,6 +41,8 @@ final class RayBanManager: NSObject, ObservableObject, FrameSource {
     @Published private(set) var glassesName: String = "Not connected"
     @Published private(set) var deviceModel: String?
     @Published private(set) var batteryLevel: Int?
+    /// Last level with the estimated time left – stays visible when the glasses are not connected to the app
+    @Published private(set) var lastBattery: GlassesBattery? = RayBanManager.storedBattery()
     @Published private(set) var hingesOpen: Bool?
     @Published private(set) var hasActiveDevice: Bool = false
     @Published private(set) var isRegistered: Bool = false
@@ -147,6 +149,8 @@ final class RayBanManager: NSObject, ObservableObject, FrameSource {
     private var batteryConnectFinished = false
     private static let lastBatteryLevelKey = "glassesLastBatteryLevel"
     private static let lastBatteryDateKey = "glassesLastBatteryDate"
+    private static let batteryHistoryKey = "glassesBatteryHistory"
+    private var batteryEstimator = RayBanManager.storedEstimator()
     /// Only attach inputs once the glasses are really connected (wait at most this long)
     private let deviceArrivalTimeout: TimeInterval = 10
     /// Pause before (re)attaching the inputs – value from Meta's BirdSpotter example
@@ -964,7 +968,7 @@ final class RayBanManager: NSObject, ObservableObject, FrameSource {
     /// fall back to the last known level with its time.
     func readBattery() async -> GlassesBattery? {
         guard WearablesSupport.isConfigured, isRegistered else { return lastKnownBattery }
-        if let level = currentBattery() { return GlassesBattery(level: level, measuredAt: nil) }
+        if let level = currentBattery() { return freshBattery(level) }
         guard isArmed else { return lastKnownBattery }
         let hadSession = deviceSession != nil || sessionTask != nil
         batteryConnectFinished = false
@@ -992,7 +996,7 @@ final class RayBanManager: NSObject, ObservableObject, FrameSource {
             cancelPendingWork()
             teardown(status: .standby)
         }
-        return level.map { GlassesBattery(level: $0, measuredAt: nil) } ?? lastKnownBattery
+        return level.map(freshBattery) ?? lastKnownBattery
     }
 
     /// Level reported by connected glasses right now
@@ -1006,12 +1010,30 @@ final class RayBanManager: NSObject, ObservableObject, FrameSource {
 
     private func rememberBattery(_ level: Int) {
         UserDefaults.standard.set(level, forKey: Self.lastBatteryLevelKey)
-        UserDefaults.standard.set(Date(), forKey: Self.lastBatteryDateKey)
+        let now = Date()
+        UserDefaults.standard.set(now, forKey: Self.lastBatteryDateKey)
+        batteryEstimator.add(level: level, at: now)
+        if let data = try? JSONEncoder().encode(batteryEstimator) {
+            UserDefaults.standard.set(data, forKey: Self.batteryHistoryKey)
+        }
+        lastBattery = GlassesBattery(level: level, measuredAt: now, estimate: batteryEstimator.estimate(level: level))
     }
 
-    private var lastKnownBattery: GlassesBattery? {
-        guard let date = UserDefaults.standard.object(forKey: Self.lastBatteryDateKey) as? Date else { return nil }
-        return GlassesBattery(level: UserDefaults.standard.integer(forKey: Self.lastBatteryLevelKey), measuredAt: date)
+    private func freshBattery(_ level: Int) -> GlassesBattery {
+        GlassesBattery(level: level, measuredAt: nil, estimate: batteryEstimator.estimate(level: level))
+    }
+
+    private var lastKnownBattery: GlassesBattery? { lastBattery }
+
+    private static func storedEstimator() -> BatteryEstimator {
+        UserDefaults.standard.data(forKey: batteryHistoryKey)
+            .flatMap { try? JSONDecoder().decode(BatteryEstimator.self, from: $0) } ?? BatteryEstimator()
+    }
+
+    private static func storedBattery() -> GlassesBattery? {
+        guard let date = UserDefaults.standard.object(forKey: lastBatteryDateKey) as? Date else { return nil }
+        let level = UserDefaults.standard.integer(forKey: lastBatteryLevelKey)
+        return GlassesBattery(level: level, measuredAt: date, estimate: storedEstimator().estimate(level: level))
     }
 
     private func apply(_ state: DeviceState) {

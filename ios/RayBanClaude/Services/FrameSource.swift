@@ -6,6 +6,8 @@ import UIKit
 struct GlassesBattery {
     let level: Int
     let measuredAt: Date?
+    /// How long the glasses will probably last from the time of this level
+    let estimate: BatteryEstimate
 }
 
 enum FrameSourceType: String, CaseIterable, Identifiable {

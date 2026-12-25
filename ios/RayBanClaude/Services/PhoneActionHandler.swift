@@ -153,10 +153,10 @@ final class PhoneActionHandler: NSObject, ObservableObject {
                 return ActionResult(ok: false, message: "Glasses battery unknown – are the glasses connected?")
             }
             guard let measuredAt = battery.measuredAt else {
-                return ActionResult(ok: true, message: "Glasses battery: \(battery.level) %")
+                return ActionResult(ok: true, message: "Glasses battery: \(battery.level) %, estimated time left: about \(battery.estimate.text) (\(battery.estimate.basis))")
             }
             let minutes = Int(Date().timeIntervalSince(measuredAt) / 60)
-            return ActionResult(ok: true, message: "Glasses not connected right now. Last known battery: \(battery.level) %, \(minutes) min ago")
+            return ActionResult(ok: true, message: "Glasses not connected right now. Last known battery: \(battery.level) %, \(minutes) min ago – at that time enough for about \(battery.estimate.text) (estimate, \(battery.estimate.basis))")
         case .whatsapp:
             return await prepareContactAction(action, kind: .whatsApp(text: action.text), verb: "WhatsApp")
         case .interpret:
