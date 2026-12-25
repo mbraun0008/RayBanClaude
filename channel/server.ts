@@ -214,7 +214,7 @@ type WireOut =
   | { readonly type: 'ack'; readonly id: string }
   | { readonly type: 'reply'; readonly id: string; readonly text: string; readonly audio_url?: string; readonly audio_b64?: string; readonly reply_to?: string; readonly files?: readonly Attachment[] }
   | { readonly type: 'edit'; readonly id: string; readonly text: string; readonly audio_url?: string }
-  | { readonly type: 'capture_request'; readonly id: string; readonly reason?: string; readonly clip_seconds?: number }
+  | { readonly type: 'capture_request'; readonly id: string; readonly reason?: string; readonly clip_seconds?: number; readonly last_video?: boolean }
   | { readonly type: 'permission_request'; readonly request_id: string; readonly tool_name: string; readonly description: string; readonly input_preview: string }
   | { readonly type: 'permission_resolved'; readonly request_id: string; readonly behavior: Verdict }
   | ({ readonly type: 'phone_action'; readonly id: string } & PhoneActionPayload)
@@ -392,6 +392,9 @@ const INSTRUCTIONS = [
   '- If you need a sharper or fresh picture, call request_photo and wait for the next message (it carries request_id).',
   '- For motion ("what is happening?", "watch this", "regarde ce qui se passe") call request_photo with clip_seconds (e.g. 5):',
   '  you get one image with numbered frames in time order (left to right, top to bottom).',
+  '- "Look at my last video" / "regarde ma dernière vidéo" → request_photo with last_video true: frames of the newest video in the',
+  '  photo library (e.g. filmed with the glasses\' button and imported by Meta AI). Only when the user asks for it. There is no sound:',
+  '  say what you see, never what was said.',
   '',
   'ANSWERS:',
   '- Reply ONLY via the reply tool and pass the message_id as reply_to – your normal transcript output never reaches the phone.',
@@ -468,6 +471,8 @@ const TOOLS = [
       'Ask the app for a fresh, sharp photo (Ray-Ban Meta: photo capture on the glasses; iPhone: current camera frame).',
       'With clip_seconds you get a short clip instead: several frames over that time laid out in ONE image, numbered in time order',
       '(left to right, top to bottom) – use it for motion or "what is happening / watch this".',
+      'With last_video you get frames of the newest video in the iPhone photo library, laid out the same way and without sound –',
+      'only when the user asks you to look at their last video.',
       'It arrives as a new channel message with file_path and request_id.',
     ].join(' '),
     inputSchema: {
@@ -475,6 +480,7 @@ const TOOLS = [
       properties: {
         reason: { type: 'string', description: 'Short reason shown to the user, e.g. "Reading text"' },
         clip_seconds: { type: 'integer', description: `Optional: watch a clip of this many seconds (${C.MIN_CLIP_SECONDS}–${C.MAX_CLIP_SECONDS}) instead of one photo` },
+        last_video: { type: 'boolean', description: 'Optional: true = look at the newest video in the photo library instead of the camera' },
       },
     },
   },
@@ -490,6 +496,11 @@ function clipLength(raw: unknown): number | undefined {
   const seconds = Number(raw)
   if (raw === undefined || !Number.isInteger(seconds) || seconds < C.MIN_CLIP_SECONDS) return undefined
   return Math.min(seconds, C.MAX_CLIP_SECONDS)
+}
+
+function captureKind(lastVideo: boolean | undefined, clipSeconds: number | undefined): string {
+  if (lastVideo) return 'Last video'
+  return clipSeconds ? 'Clip' : 'Photo'
 }
 
 function textResult(text: string): ToolResult {
@@ -533,11 +544,13 @@ const TOOL_HANDLERS: Readonly<Record<string, (args: ToolArgs) => Promise<ToolRes
     const id = nextId()
     pendingCaptures.set(id, Date.now())
     const reason = cleanText(args.reason, C.MAX_REASON_CHARS) || undefined
-    const clipSeconds = clipLength(args.clip_seconds)
-    broadcast({ type: 'capture_request', id, reason, clip_seconds: clipSeconds })
-    const what = clipSeconds ? `🎥 Clip of ${clipSeconds} s requested` : '📸 Photo requested'
+    const lastVideo = args.last_video === true || undefined
+    const clipSeconds = lastVideo ? undefined : clipLength(args.clip_seconds)
+    broadcast({ type: 'capture_request', id, reason, clip_seconds: clipSeconds, last_video: lastVideo })
+    const kind = captureKind(lastVideo, clipSeconds)
+    const what = clipSeconds ? `🎥 Clip of ${clipSeconds} s requested` : `📸 ${kind} requested`
     logActivity({ direction: 'out', source: 'claude', text: `${what}${reason ? `: ${reason}` : ''}` })
-    return textResult(`${clipSeconds ? 'Clip' : 'Photo'} requested (request_id ${id}). It will arrive as a new channel message.`)
+    return textResult(`${kind} requested (request_id ${id}). It will arrive as a new channel message.`)
   },
 
   async phone_action(args) {

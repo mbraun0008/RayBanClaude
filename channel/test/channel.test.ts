@@ -222,6 +222,16 @@ describe('Message flow app ↔ Claude', () => {
     ws.close()
   })
 
+  test('request_photo with last_video asks the app for the newest library video, not for a clip', async () => {
+    const { ws, inbox } = await openSocket()
+    const result = await rpc('tools/call', { name: 'request_photo', arguments: { last_video: true, clip_seconds: 5 } })
+    expect(JSON.stringify(result)).toContain('Last video requested')
+    const request = await waitFor(() => inbox.find(m => m.type === 'capture_request'), 'capture_request')
+    expect(request.last_video).toBe(true)
+    expect(request.clip_seconds).toBeUndefined()
+    ws.close()
+  })
+
   test('permission relay: approval request to the phone, answer back to Claude', async () => {
     const { ws, inbox } = await openSocket()
     send({ method: 'notifications/claude/channel/permission_request', params: { request_id: PERMISSION_ID, tool_name: 'Bash', description: 'List files', input_preview: 'ls' } })

@@ -32,6 +32,8 @@
 	<string>For “Remind me tomorrow at 9 to …”, RayBan Claude creates entries in your Reminders app.</string>
 	<key>NSRemindersUsageDescription</key>
 	<string>For “Remind me tomorrow at 9 to …”, RayBan Claude creates entries in your Reminders app.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>For “Look at my last video”, RayBan Claude reads the newest video in your photo library and sends a few frames of it to Claude – only when you ask.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>For “Take a photo”, RayBan Claude saves the glasses' photo to your photo library.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>

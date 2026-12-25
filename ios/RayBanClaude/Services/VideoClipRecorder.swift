@@ -18,6 +18,9 @@ final class VideoClipRecorder {
         case noFrames(String?)
         case writerFailed(String)
         case busy
+        case noLibraryAccess
+        case noSavedVideo(limited: Bool)
+        case unreadableVideo
 
         var errorDescription: String? {
             switch self {
@@ -25,6 +28,11 @@ final class VideoClipRecorder {
             case .noFrames(let details): return "No video pictures from the camera" + (details.map { " (\($0))" } ?? "")
             case .writerFailed(let reason): return "Video could not be written: \(reason)"
             case .busy: return "A video is already being recorded"
+            case .noLibraryAccess: return "No access to Photos – allow full access in iOS Settings for RayBan Claude"
+            case .noSavedVideo(let limited):
+                return limited ? "No video among the photos you allowed – allow full access in iOS Settings for RayBan Claude"
+                               : "There is no video in the photo library"
+            case .unreadableVideo: return "The last video could not be read (still in iCloud?)"
             }
         }
     }
@@ -43,6 +51,8 @@ final class VideoClipRecorder {
     /// Frames in a contact sheet for Claude (enough to see motion, small enough to stay one image)
     private let sheetFrames = 8
     private let sheetColumns = 4
+    /// A saved video can be longer than a clip, so show more of it
+    private let savedVideoFrames = 12
     private let sheetCellWidth: CGFloat = 400
     private let sheetJPEGQuality: CGFloat = 0.7
     /// Keep the glasses camera awake while recording (its idle timer is 15 s)
@@ -230,6 +240,49 @@ final class VideoClipRecorder {
         guard !frames.isEmpty else { throw RecorderError.noFrames(source.frameDiagnostics) }
         guard let jpeg = renderSheet(frames) else { throw RecorderError.writerFailed("contact sheet") }
         return (jpeg, frames.count, duration)
+    }
+
+    // MARK: Newest video from the photo library
+
+    /// Frames spread over the newest video in Photos (e.g. filmed with the glasses' own button and imported by Meta AI).
+    /// Needs read access to the library; iOS asks once.
+    func lastVideoSheet() async throws -> (jpeg: Data, frames: Int, seconds: Int, date: Date?) {
+        let status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+        guard status == .authorized || status == .limited else { throw RecorderError.noLibraryAccess }
+        let options = PHFetchOptions()
+        options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        options.fetchLimit = 1
+        guard let saved = PHAsset.fetchAssets(with: .video, options: options).firstObject else {
+            throw RecorderError.noSavedVideo(limited: status == .limited)
+        }
+        guard let asset = await Self.loadVideo(saved) else { throw RecorderError.unreadableVideo }
+
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true // upright, however it was filmed
+        generator.maximumSize = CGSize(width: sheetCellWidth * 2, height: sheetCellWidth * 2)
+        let step = saved.duration / Double(savedVideoFrames)
+        var frames: [(image: UIImage, time: Double)] = []
+        for index in 0..<savedVideoFrames {
+            // Middle of each section: the very first and last pictures are often black or blurred
+            let time = CMTime(seconds: (Double(index) + 0.5) * step, preferredTimescale: 600)
+            if let picture = try? await generator.image(at: time) {
+                frames.append((UIImage(cgImage: picture.image), picture.actualTime.seconds))
+            }
+        }
+        guard !frames.isEmpty, let jpeg = renderSheet(frames) else { throw RecorderError.unreadableVideo }
+        return (jpeg, frames.count, Int(saved.duration.rounded()), saved.creationDate)
+    }
+
+    /// Loads the video, from iCloud if it is no longer on the iPhone
+    private static func loadVideo(_ asset: PHAsset) async -> AVAsset? {
+        let options = PHVideoRequestOptions()
+        options.isNetworkAccessAllowed = true
+        options.deliveryMode = .automatic
+        return await withCheckedContinuation { continuation in
+            PHImageManager.default().requestAVAsset(forVideo: asset, options: options) { video, _, _ in
+                continuation.resume(returning: video)
+            }
+        }
     }
 
     private func renderSheet(_ frames: [(image: UIImage, time: Double)]) -> Data? {

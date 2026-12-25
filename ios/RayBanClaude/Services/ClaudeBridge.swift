@@ -38,6 +38,8 @@ final class ClaudeBridge: NSObject, ObservableObject {
     var onAck: ((String) -> Void)?
     /// Photo on request; with clipSeconds a short clip (sent as a contact sheet) instead of one photo
     var onCaptureRequest: ((_ id: String, _ reason: String?, _ clipSeconds: Int?) -> Void)?
+    /// "Look at my last video": frames of the newest video in the photo library
+    var onLastVideoRequest: ((_ id: String) -> Void)?
     var onPermissionRequest: ((PermissionRequest) -> Void)?
     var onPermissionResolved: ((String) -> Void)?
     var onPhoneAction: ((PhoneAction) -> Void)?
@@ -261,7 +263,11 @@ final class ClaudeBridge: NSObject, ObservableObject {
             if let id = json["id"] as? String, let newText = json["text"] as? String { onEdit?(id, newText) }
         case "capture_request":
             if let id = json["id"] as? String {
-                onCaptureRequest?(id, json["reason"] as? String, json["clip_seconds"] as? Int)
+                if json["last_video"] as? Bool == true {
+                    onLastVideoRequest?(id)
+                } else {
+                    onCaptureRequest?(id, json["reason"] as? String, json["clip_seconds"] as? Int)
+                }
             }
         case "permission_request":
             if let id = json["request_id"] as? String {

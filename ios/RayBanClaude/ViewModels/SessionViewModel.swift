@@ -290,6 +290,9 @@ final class SessionViewModel: ObservableObject {
                 }
             }
         }
+        bridge.onLastVideoRequest = { [weak self] id in
+            Task { await self?.handleLastVideoRequest(id: id) }
+        }
         bridge.onPermissionRequest = { [weak self] request in self?.handlePermissionRequest(request) }
         bridge.onPermissionResolved = { [weak self] id in
             if self?.pendingPermission?.id == id { self?.pendingPermission = nil }
@@ -734,6 +737,11 @@ final class SessionViewModel: ObservableObject {
     private func executeDirectTool(name: String, input: [String: Any]) async -> DirectClaudeClient.ToolOutput {
         switch name {
         case "take_photo":
+            if input["last_video"] as? Bool == true {
+                let video = await readLastVideo()
+                guard let jpeg = video.jpeg else { return DirectClaudeClient.ToolOutput(text: video.text, isError: true) }
+                return DirectClaudeClient.ToolOutput(text: video.text, imageJPEG: jpeg)
+            }
             if let seconds = input["clip_seconds"] as? Int, seconds > 0 {
                 let clip = await captureClip(seconds: seconds, reason: nil)
                 guard let jpeg = clip.jpeg else { return DirectClaudeClient.ToolOutput(text: clip.text, isError: true) }
@@ -883,6 +891,35 @@ final class SessionViewModel: ObservableObject {
                                         source: activeFrameSource, mode: modeManager.activeMode, image: clip.jpeg, inReplyTo: id))
         } catch {
             errorMessage = error.localizedDescription
+        }
+    }
+
+    /// "Look at my last video" (request_photo with last_video)
+    private func handleLastVideoRequest(id: String) async {
+        let video = await readLastVideo()
+        do {
+            // Reply even without a video – otherwise Claude waits in vain
+            try await bridge.send(.init(id: "video-\(UUID().uuidString.prefix(8))",
+                                        text: video.text,
+                                        source: activeFrameSource, mode: modeManager.activeMode, image: video.jpeg, inReplyTo: id))
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// Frames of the newest library video, described for Claude (also used by take_photo in direct mode)
+    private func readLastVideo() async -> (jpeg: Data?, text: String) {
+        notice = "🎞 Claude is looking at your last video"
+        do {
+            let video = try await videoRecorder.lastVideoSheet()
+            transcript.append(TranscriptMessage(role: .system, text: "🎞 Last video (\(video.seconds) s) sent to Claude"))
+            let filmed = video.date.map { ", filmed \($0.formatted(date: .abbreviated, time: .shortened))" } ?? ""
+            let text = "(Newest video in the photo library\(filmed), \(video.seconds) s long: \(video.frames) frames in one image, "
+                + "numbered in time order – left to right, top to bottom; without sound)"
+            return (video.jpeg, text)
+        } catch {
+            notice = "🎞 \(error.localizedDescription)"
+            return (nil, "(Last video not available – \(error.localizedDescription))")
         }
     }
 
