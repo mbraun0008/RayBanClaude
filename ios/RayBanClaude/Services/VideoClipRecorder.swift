@@ -245,8 +245,8 @@ final class VideoClipRecorder {
     // MARK: Newest video from the photo library
 
     /// Frames spread over the newest video in Photos (e.g. filmed with the glasses' own button and imported by Meta AI).
-    /// Needs read access to the library; iOS asks once.
-    func lastVideoSheet() async throws -> (jpeg: Data, frames: Int, seconds: Int, date: Date?) {
+    /// Needs read access to the library; iOS asks once. `asset` is returned so its sound can be transcribed.
+    func lastVideoSheet() async throws -> (jpeg: Data, frames: Int, seconds: Int, date: Date?, asset: AVAsset) {
         let status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
         guard status == .authorized || status == .limited else { throw RecorderError.noLibraryAccess }
         let options = PHFetchOptions()
@@ -270,7 +270,7 @@ final class VideoClipRecorder {
             }
         }
         guard !frames.isEmpty, let jpeg = renderSheet(frames) else { throw RecorderError.unreadableVideo }
-        return (jpeg, frames.count, Int(saved.duration.rounded()), saved.creationDate)
+        return (jpeg, frames.count, Int(saved.duration.rounded()), saved.creationDate, asset)
     }
 
     /// Loads the video, from iCloud if it is no longer on the iPhone
