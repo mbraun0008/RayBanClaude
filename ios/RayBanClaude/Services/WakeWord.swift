@@ -12,16 +12,21 @@ enum WakeWord {
         let commandStart: String.Index
     }
 
-    /// Word sequences (already normalized: lowercase, no accents)
-    static let phrases: [[String]] = [
-        ["hey", "claude"], ["hey", "cloud"], ["hey", "claud"], ["hey", "klaud"], ["hey", "clod"], ["hey", "klod"],
-        ["hey", "claudi"], ["hey", "klaudi"],
-        ["oye", "claude"], ["oye", "claud"], ["oye", "clod"], ["oye", "claudi"], ["ey", "claude"], ["ei", "claude"], ["hola", "claude"],
-        ["hi", "claude"], ["hallo", "claude"], ["hello", "claude"], ["ok", "claude"], ["okay", "claude"], ["he", "claude"], ["hei", "claude"],
-        ["claudi"], ["klaudi"], ["claudie"], ["klaudie"], ["clodi"], ["glaudi"],
-        // French recognizer: "Hey Claude" often arrives as "iCloud", "et Claude" or "eh Claude"
-        ["icloud"], ["et", "claude"], ["eh", "claude"], ["e", "claude"],
+    /// What the recognizer hears for "Hey" (already normalized: lowercase, no accents).
+    /// French: "Hey Claude" often arrives as "et Claude", "eh Claude" or "Siri Claude"
+    private static let greetings = [
+        "hey", "he", "hei", "ey", "ei", "eh", "e", "et", "siri",
+        "hi", "hallo", "hello", "ok", "okay", "oye", "hola",
     ]
+
+    /// What the recognizer hears for "Claude" – only counts after a greeting
+    private static let names = ["claude", "claud", "claudes", "cloud", "klaud", "klaude", "clod", "clode", "klod", "glaude"]
+
+    /// Enough on their own ("Hey Claude" also arrives as "iCloud")
+    private static let singleWords = ["claudi", "klaudi", "claudie", "klaudie", "clodi", "glaudi", "icloud"]
+
+    /// Word sequences that wake the app
+    static let phrases: [[String]] = greetings.flatMap { greeting in names.map { [greeting, $0] } } + singleWords.map { [$0] }
 
     /// Helps the speech recognizer spell these words correctly
     static let contextualStrings = ["Hey Claude", "Oye Claude", "Claude", "Claudi"]
