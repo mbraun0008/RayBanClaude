@@ -92,6 +92,8 @@ final class SessionViewModel: ObservableObject {
     private let interpreterTimeout: TimeInterval = 20
     /// Without a delivery confirmation, a message counts as lost after this time
     private let ackTimeout: UInt64 = 10_000_000_000
+    /// Pause before the microphone is tried again
+    private let microphoneRetryDelay: TimeInterval = 1.5
     /// Without a reply from Claude, "Thinking" ends after this time
     private let replyTimeout: UInt64 = 180_000_000_000
     /// After a reply, wait this long for a follow-up, then go back to the wake word
@@ -224,8 +226,16 @@ final class SessionViewModel: ObservableObject {
 
         // After a call or similar, listen for the wake word again
         NotificationCenter.default.publisher(for: .audioInterruptionEnded)
-            .sink { [weak self] _ in self?.goIdle() }
+            .sink { [weak self] _ in
+                guard let self, self.mayUseMicrophone else { return }
+                self.goIdle()
+            }
             .store(in: &cancellables)
+    }
+
+    /// In the background the microphone is only allowed with pocket mode
+    private var mayUseMicrophone: Bool {
+        config.listenWhenLocked || UIApplication.shared.applicationState != .background
     }
 
     private func bridgeStateChanged(_ bridgeState: ClaudeBridge.ConnectionState) {
@@ -542,14 +552,23 @@ final class SessionViewModel: ObservableObject {
         }
     }
 
-    func startListening(noSpeechTimeout: TimeInterval? = nil) {
+    /// - Parameter retries: How often to try again by itself if the microphone is still in use
+    func startListening(noSpeechTimeout: TimeInterval? = nil, retries: Int = 3) {
         do {
             try speechManager.startListening(mode: .command, noSpeechTimeout: noSpeechTimeout)
             state = .listening
             errorMessage = nil
         } catch {
-            errorMessage = error.localizedDescription
+            let message = error.localizedDescription
+            errorMessage = message
             goIdle()
+            guard case SpeechError.microphoneBusy = error, retries > 0 else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + microphoneRetryDelay) { [weak self] in
+                // Only if nothing else has happened in the meantime
+                guard let self, self.errorMessage == message, self.canTalk, self.mayUseMicrophone,
+                      self.state != .listening, !self.speechManager.isSpeaking else { return }
+                self.startListening(noSpeechTimeout: noSpeechTimeout, retries: retries - 1)
+            }
         }
     }
 

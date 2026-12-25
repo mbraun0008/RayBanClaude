@@ -138,7 +138,8 @@ final class SpeechManager: NSObject, ObservableObject {
     private var recognitionTask: SFSpeechRecognitionTask?
     /// Recording runs continuously (also with the iPhone locked) – only the recognition switches.
     /// It used to be stopped after every sentence; in the background iOS then won't let it restart.
-    private let audioEngine = AVAudioEngine()
+    private var audioEngine = AVAudioEngine()
+    private var engineObserver: NSObjectProtocol?
     private let sink = RecognitionSink()
     private var tapInstalled = false
     private var languageCode: String = ClaudeConfig.defaultLanguage
@@ -175,8 +176,13 @@ final class SpeechManager: NSObject, ObservableObject {
         super.init()
         appleSynthesizer.delegate = self
         setLanguage(languageCode)
-        // Glasses connected/disconnected, phone call, etc.: the input format changes, the recording must be set up again
-        NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: audioEngine, queue: .main) { [weak self] _ in
+        observeEngine()
+    }
+
+    /// Glasses connected/disconnected, phone call, etc.: the input format changes, the recording must be set up again
+    private func observeEngine() {
+        if let engineObserver { NotificationCenter.default.removeObserver(engineObserver) }
+        engineObserver = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: audioEngine, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.engineConfigurationChanged() }
         }
     }
@@ -306,9 +312,39 @@ final class SpeechManager: NSObject, ObservableObject {
     // MARK: Recording (runs continuously while listening)
 
     /// Start recording if it isn't running yet – with the format of the active route
-    /// (iPhone 48 kHz, glasses/HFP 8–16 kHz).
+    /// (iPhone 48 kHz, glasses/HFP 8–16 kHz). If it fails (Core Audio error, e.g. after a call),
+    /// it is tried once more with a new engine: a broken one keeps failing until the app is restarted.
     private func ensureEngineRunning() throws {
+        do {
+            try startEngine()
+        } catch {
+            print("[Speech] Microphone did not start, trying again with a new engine: \(error)")
+            rebuildEngine()
+            do {
+                try startEngine()
+            } catch {
+                throw SpeechError.microphoneBusy(code: (error as NSError).code)
+            }
+        }
+    }
+
+    private func rebuildEngine() {
+        if audioEngine.isRunning { audioEngine.stop() }
+        removeTap()
+        audioEngine = AVAudioEngine()
+        observeEngine()
+    }
+
+    private func removeTap() {
+        guard tapInstalled else { return }
+        audioEngine.inputNode.removeTap(onBus: 0)
+        tapInstalled = false
+    }
+
+    private func startEngine() throws {
         try AudioSessionManager.shared.configureForVoiceChat()
+        // Stopped from outside (call, other app): the old tap may have a format that no longer fits
+        if !audioEngine.isRunning { removeTap() }
         if !tapInstalled {
             let inputNode = audioEngine.inputNode
             let format = inputNode.outputFormat(forBus: 0)
@@ -541,6 +577,8 @@ final class RecognitionSink: @unchecked Sendable {
 enum SpeechError: LocalizedError {
     case recognizerUnavailable(String)
     case inputNotReady
+    /// Recording could not start, even with a new engine (call or another app has the microphone)
+    case microphoneBusy(code: Int)
 
     var errorDescription: String? {
         switch self {
@@ -548,6 +586,8 @@ enum SpeechError: LocalizedError {
             return "Speech recognition for \(code) is not available – check the language in Settings"
         case .inputNotReady:
             return "Microphone not ready yet – please tap again"
+        case .microphoneBusy(let code):
+            return "Microphone in use – end any call or close other audio apps (error \(code))"
         }
     }
 }

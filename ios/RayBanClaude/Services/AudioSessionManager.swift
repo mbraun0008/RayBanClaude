@@ -116,8 +116,9 @@ final class AudioSessionManager {
             let optionsRaw = notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
             if AVAudioSession.InterruptionOptions(rawValue: optionsRaw).contains(.shouldResume) {
                 try? configureForVoiceChat()
-                NotificationCenter.default.post(name: .audioInterruptionEnded, object: nil)
             }
+            // Always report the end: without .shouldResume the app used to stay deaf to "Hey Claude" after a call
+            NotificationCenter.default.post(name: .audioInterruptionEnded, object: nil)
         @unknown default:
             break
         }
