@@ -153,6 +153,7 @@ final class SessionViewModel: ObservableObject {
         bridge.updateConfig(config)
         speechManager.setLanguage(config.speechLanguage)
         speechManager.setPauseThreshold(config.speechPauseThreshold)
+        speechManager.speechSpeed = config.speechSpeed
         speechManager.configureElevenLabs(apiKey: config.elevenLabsAPIKey, voiceId: config.elevenLabsVoiceId)
         speechManager.wakeWordEnabled = config.wakeWordEnabled
         phoneActions.memory = config.memoryEnabled ? memory : nil

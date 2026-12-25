@@ -152,6 +152,8 @@ final class SpeechManager: NSObject, ObservableObject {
     private var elevenLabsClient: ElevenLabsTTSClient?
     private var elevenLabsVoiceId: String = ElevenLabsVoice.allVoices[0].id
     private let appleSynthesizer = AVSpeechSynthesizer()
+    /// Reading speed of the iPhone voice, 1 = normal
+    var speechSpeed: Double = 1
 
     private var silenceTimer: Timer?
     private var noSpeechTimer: Timer?
@@ -535,7 +537,8 @@ final class SpeechManager: NSObject, ObservableObject {
         try? AudioSessionManager.shared.configureForVoiceChat()
         let utterance = AVSpeechUtterance(string: text)
         utterance.voice = Self.bestVoice(for: languageCode)
-        utterance.rate = AVSpeechUtteranceDefaultSpeechRate
+        utterance.rate = min(max(AVSpeechUtteranceDefaultSpeechRate * Float(speechSpeed), AVSpeechUtteranceMinimumSpeechRate),
+                             AVSpeechUtteranceMaximumSpeechRate)
         appleSynthesizer.speak(utterance)
     }
 

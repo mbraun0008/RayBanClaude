@@ -334,6 +334,10 @@ struct SettingsView: View {
                 LabeledContent("Send after speech pause", value: String(format: "%.1f s", viewModel.config.speechPauseThreshold))
                 Slider(value: $viewModel.config.speechPauseThreshold, in: 0.5...3.0, step: 0.25)
             }
+            VStack(alignment: .leading) {
+                LabeledContent("Reading speed", value: String(format: "%.2f×", viewModel.config.speechSpeed))
+                Slider(value: $viewModel.config.speechSpeed, in: 0.8...1.4, step: 0.05)
+            }
             Toggle("Wake word \"Hey Claude\" / \"Claudi\"", isOn: $viewModel.config.wakeWordEnabled)
             Toggle("Keep listening briefly after the answer", isOn: $viewModel.config.autoListen)
             Toggle("Keep listening when the iPhone is locked", isOn: $viewModel.config.listenWhenLocked)
