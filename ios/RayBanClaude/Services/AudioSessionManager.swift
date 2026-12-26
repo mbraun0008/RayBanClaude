@@ -30,6 +30,7 @@ final class AudioSessionManager {
     }
 
     /// Order for microphone and speaker: Ray-Ban Meta → other Bluetooth headset → iPhone.
+    /// Never a smartwatch: it offers a microphone for calls, but the user does not speak into it.
     /// With Bluetooth voice connections (HFP), the speaker automatically follows the microphone.
     func routeToBluetoothMicIfAvailable() {
         let session = AVAudioSession.sharedInstance()
@@ -42,9 +43,15 @@ final class AudioSessionManager {
             return
         }
         // 2. Otherwise another Bluetooth headset, if one is already active or available
-        if let current, Self.isBluetooth(current) { return }
-        if let headset = inputs.first(where: { $0.portType == .bluetoothHFP }) ?? inputs.first(where: { $0.portType == .bluetoothLE }) {
+        if let current, Self.isBluetooth(current), !Self.isWatch(current) { return }
+        let headsets = inputs.filter { Self.isBluetooth($0) && !Self.isWatch($0) }
+        if let headset = headsets.first(where: { $0.portType == .bluetoothHFP }) ?? headsets.first {
             setPreferred(headset, in: session)
+            return
+        }
+        // 3. iPhone – iOS may have picked the watch by itself, so ask for it explicitly
+        if let current, Self.isWatch(current), let iPhone = inputs.first(where: { $0.portType == .builtInMic }) {
+            setPreferred(iPhone, in: session)
             return
         }
         print("[Audio] No glasses and no Bluetooth microphone – using the iPhone")
@@ -61,6 +68,13 @@ final class AudioSessionManager {
 
     private static func isBluetooth(_ port: AVAudioSessionPortDescription) -> Bool {
         port.portType == .bluetoothHFP || port.portType == .bluetoothLE
+    }
+
+    /// Smartwatch, recognized by the Bluetooth device name (e.g. "HUAWEI WATCH GT 5", "Mi Band 9")
+    private static func isWatch(_ port: AVAudioSessionPortDescription) -> Bool {
+        guard isBluetooth(port), !isMetaGlasses(port) else { return false }
+        let name = port.portName.lowercased()
+        return ["watch", " band", "amazfit", "garmin", "fitbit"].contains { name.contains($0) }
     }
 
     /// Ray-Ban Meta / Oakley Meta is recognized by the Bluetooth device name
