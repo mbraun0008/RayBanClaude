@@ -220,7 +220,7 @@ final class SessionViewModel: ObservableObject {
 
         NotificationCenter.default.publisher(for: .audioInterruptionBegan)
             .sink { [weak self] _ in
-                self?.speechManager.stopListening()
+                self?.speechManager.standAside() // also ends listening
                 self?.speechManager.stopSpeaking()
                 if self?.isConnected == true { self?.state = .idle }
             }
@@ -229,11 +229,16 @@ final class SessionViewModel: ObservableObject {
         // After a call or similar, listen for the wake word again
         NotificationCenter.default.publisher(for: .audioInterruptionEnded)
             .sink { [weak self] _ in
-                guard let self, self.mayUseMicrophone else { return }
+                guard let self else { return }
+                // Something else is still playing: the speech manager notices when it has finished
+                if !AudioSessionManager.shared.isOtherAudioPlaying { self.speechManager.stopStandingAside() }
+                guard self.mayUseMicrophone else { return }
                 self.goIdle()
             }
             .store(in: &cancellables)
     }
+
+    private var frameSourceDeferred = false
 
     /// In the background the microphone is only allowed with pocket mode
     private var mayUseMicrophone: Bool {
@@ -267,9 +272,14 @@ final class SessionViewModel: ObservableObject {
     private func setupBridgeCallbacks() {
         bridge.onConnected = { [weak self] in
             guard let self else { return }
-            try? AudioSessionManager.shared.configureForVoiceChat()
+            // Reconnecting in the background must not pause a video
+            let videoElsewhere = self.speechManager.isStandingAside
+                || (UIApplication.shared.applicationState != .active && AudioSessionManager.shared.isOtherAudioPlaying)
+            if !videoElsewhere { try? AudioSessionManager.shared.configureForVoiceChat() }
             self.syncMemory() // Claude on the PC gets the memory list with the first message
-            if !self.activeSource.isRunning { self.startActiveFrameSource() }
+            if !self.activeSource.isRunning {
+                if videoElsewhere { self.frameSourceDeferred = true } else { self.startActiveFrameSource() }
+            }
             self.goIdle()
         }
         bridge.onMemory = { [weak self] op, items in self?.applyMemoryFromPC(op: op, items: items) }
@@ -323,6 +333,11 @@ final class SessionViewModel: ObservableObject {
             // Standby tries again and again – note the same problem only once in the transcript
             guard isNew else { return }
             self?.transcript.append(TranscriptMessage(role: .system, text: "🎙 [build \(Self.buildNumber)] \(problem)"))
+        }
+        speechManager.onSoundFree = { [weak self] in
+            guard let self, self.mayUseMicrophone, self.state != .disconnected else { return }
+            self.startDeferredFrameSource()
+            self.goIdle()
         }
         speechManager.onWakeWord = { [weak self] in
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
@@ -398,7 +413,9 @@ final class SessionViewModel: ObservableObject {
         } else {
             speechManager.releaseMicrophone() // without the wake word nobody needs the microphone
         }
-        state = isProcessing ? .thinking : restingState
+        // Standing aside for a video: do not claim to be listening for "Hey Claude"
+        let resting: SessionState = speechManager.isStandingAside && canTalk ? .idle : restingState
+        state = isProcessing ? .thinking : resting
     }
 
     // MARK: - Foreground / Background
@@ -416,6 +433,8 @@ final class SessionViewModel: ObservableObject {
             }
         case .active:
             Task { await phoneActions.refreshTimers() }
+            speechManager.stopStandingAside() // the app was opened on purpose: it may listen again
+            startDeferredFrameSource()
             // If the glasses were released before suspending, the gestures come back now
             if activeFrameSource == .rayBan, canTalk { rayBanManager.restoreGestureSession() }
             if !speechManager.isSpeaking, !speechManager.isListening, state != .disconnected { goIdle() }
@@ -506,6 +525,13 @@ final class SessionViewModel: ObservableObject {
         rayBanManager.stop()
         frameSourceStatus = .disconnected
         if canTalk { startActiveFrameSource() }
+    }
+
+    /// Reconnected while a video was playing elsewhere: the camera start (it takes the sound) was put off
+    private func startDeferredFrameSource() {
+        guard frameSourceDeferred else { return }
+        frameSourceDeferred = false
+        if canTalk, !activeSource.isRunning { startActiveFrameSource() }
     }
 
     private func startActiveFrameSource() {
