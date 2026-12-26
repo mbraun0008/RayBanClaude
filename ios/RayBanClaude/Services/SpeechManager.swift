@@ -1,6 +1,7 @@
 import Foundation
 import Speech
 import AVFoundation
+import Accelerate
 
 // MARK: - ElevenLabs voices (optional, paid)
 
@@ -190,6 +191,14 @@ final class SpeechManager: NSObject, ObservableObject {
     private var commandsUseServer = false
     private let soundCheckInterval: TimeInterval = 3
     private let maxRestarts = 2
+    /// Microphone button pressed, but no word yet: checks with pure silence (in a row) and with clearly audible sound
+    private var silentChecks = 0
+    private var wordlessChecks = 0
+    private let maxSilentChecks = 2
+    private let maxWordlessChecks = 3
+    /// Peak of 1 = full volume. Even a quiet room is above the first value; speech is above the second.
+    private let silencePeak: Float = 0.0005
+    private let speechPeak: Float = 0.03
 
     override init() {
         super.init()
@@ -291,6 +300,8 @@ final class SpeechManager: NSObject, ObservableObject {
         sessionStart = Date()
         heardSomething = false
         currentNoSpeechTimeout = noSpeechTimeout
+        silentChecks = 0
+        wordlessChecks = 0
         startSoundCheck(session: session)
 
         if mode == .standby {
@@ -456,10 +467,16 @@ final class SpeechManager: NSObject, ObservableObject {
     }
 
     private func checkSound(_ mode: ListenMode) {
-        guard sink.takeBufferCount() == 0 else {
-            soundRestarts = 0
-            routeRestarts = 0
-            return
+        let sound = sink.takeSound()
+        if sound.buffers > 0 {
+            guard isSilent(sound.peak, mode) else {
+                soundRestarts = 0
+                routeRestarts = 0
+                checkRecognition(sound.peak, mode)
+                return
+            }
+            silentChecks += 1
+            guard silentChecks >= maxSilentChecks else { return }
         }
         print("[Speech] No sound from the microphone – new engine")
         rebuildEngine()
@@ -471,6 +488,33 @@ final class SpeechManager: NSObject, ObservableObject {
             restartListening(mode)
         } else {
             report("No sound from the microphone (\(AudioSessionManager.shared.currentRouteLabel)). \(SpeechError.metaAIHint)")
+            handleRecognitionEnd()
+        }
+    }
+
+    /// Listening after a press of the microphone button, nothing understood yet. Only then the user is certainly
+    /// speaking – in standby or while waiting for a follow-up, silence is normal.
+    private func isWaitingForWords(_ mode: ListenMode) -> Bool {
+        mode == .command && currentNoSpeechTimeout == nil && !heardSomething
+    }
+
+    /// The microphone delivers data, but it contains only silence (one possible cause of "Listening" without words)
+    private func isSilent(_ peak: Float, _ mode: ListenMode) -> Bool {
+        isWaitingForWords(mode) && peak < silencePeak
+    }
+
+    /// Sound is clearly there, but Apple's recognition returns neither words nor an error
+    private func checkRecognition(_ peak: Float, _ mode: ListenMode) {
+        silentChecks = 0
+        guard isWaitingForWords(mode), peak > speechPeak else { return }
+        wordlessChecks += 1
+        guard wordlessChecks >= maxWordlessChecks else { return }
+        if recognitionRequest?.requiresOnDeviceRecognition == true {
+            commandsUseServer = true
+            report("The microphone works, but the iPhone recognizes no words – using Apple's servers for your questions")
+            restartListening(.command)
+        } else {
+            report("The microphone works, but no words are recognized – check the language in Settings or restart the iPhone")
             handleRecognitionEnd()
         }
     }
@@ -677,27 +721,40 @@ final class RecognitionSink: @unchecked Sendable {
     private let lock = NSLock()
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var bufferCount = 0
+    private var peak: Float = 0
 
     func set(_ request: SFSpeechAudioBufferRecognitionRequest?) {
         lock.lock()
         self.request = request
         bufferCount = 0
+        peak = 0
         lock.unlock()
     }
 
-    /// Buffers received since the last call (0 = the microphone delivers nothing)
-    func takeBufferCount() -> Int {
+    /// Buffers received since the last call (0 = the microphone delivers nothing) and their loudest sample
+    func takeSound() -> (buffers: Int, peak: Float) {
         lock.lock()
         defer { lock.unlock() }
-        let count = bufferCount
+        let sound = (bufferCount, peak)
         bufferCount = 0
-        return count
+        peak = 0
+        return sound
+    }
+
+    /// Loudest sample; 1 if the format cannot be measured – then it never counts as silence
+    private static func peak(of buffer: AVAudioPCMBuffer) -> Float {
+        guard let samples = buffer.floatChannelData?[0] else { return 1 }
+        var peak: Float = 0
+        vDSP_maxmgv(samples, buffer.stride, &peak, vDSP_Length(buffer.frameLength))
+        return peak
     }
 
     func append(_ buffer: AVAudioPCMBuffer) {
+        let bufferPeak = Self.peak(of: buffer)
         lock.lock()
         let current = request
         bufferCount += 1
+        peak = max(peak, bufferPeak)
         lock.unlock()
         current?.append(buffer)
     }
