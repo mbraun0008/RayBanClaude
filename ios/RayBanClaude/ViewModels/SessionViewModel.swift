@@ -318,6 +318,12 @@ final class SessionViewModel: ObservableObject {
         speechManager.onVoiceNote = { [weak self] note in
             self?.transcript.append(TranscriptMessage(role: .system, text: "🔈 [build \(Self.buildNumber)] \(note)"))
         }
+        speechManager.onProblem = { [weak self] problem, isNew in
+            self?.errorMessage = problem
+            // Standby tries again and again – note the same problem only once in the transcript
+            guard isNew else { return }
+            self?.transcript.append(TranscriptMessage(role: .system, text: "🎙 [build \(Self.buildNumber)] \(problem)"))
+        }
         speechManager.onWakeWord = { [weak self] in
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             self?.state = .listening

@@ -129,6 +129,9 @@ final class SpeechManager: NSObject, ObservableObject {
     var onVoiceNote: ((String) -> Void)?
     /// Command listening ended without a command (error, timeout, nothing said)
     var onListeningStopped: ((String?) -> Void)?
+    /// Listening does not work (recognition error, no sound) – used to be dropped silently.
+    /// The flag is false if the same problem was already reported and nothing was understood since.
+    var onProblem: ((String, Bool) -> Void)?
 
     /// Wake word active? Then it returns to standby after every command.
     var wakeWordEnabled = false
@@ -173,6 +176,20 @@ final class SpeechManager: NSObject, ObservableObject {
     private let onDeviceStandbyRefreshInterval: TimeInterval = 240
     /// How long to wait for the command after the wake word
     private let wakeCommandTimeout: TimeInterval = 7
+
+    // Self-repair: an attempt that hears nothing is repeated a few times, then the reason is shown
+    private var sessionStart = Date()
+    private var heardSomething = false
+    private var currentNoSpeechTimeout: TimeInterval?
+    private var soundCheckTimer: Timer?
+    private var soundRestarts = 0
+    private var routeRestarts = 0
+    private var lastProblem: String?
+    /// On-device recognition failed: commands use Apple's servers until the app is restarted.
+    /// Never for standby – otherwise everything said nearby would be sent to Apple all the time.
+    private var commandsUseServer = false
+    private let soundCheckInterval: TimeInterval = 3
+    private let maxRestarts = 2
 
     override init() {
         super.init()
@@ -238,6 +255,8 @@ final class SpeechManager: NSObject, ObservableObject {
         do {
             try startListening(mode: .standby)
         } catch {
+            // Right after a call the first attempts may fail – only report it if it goes on
+            if standbyRetries >= maxRestarts { report(error.localizedDescription) }
             scheduleStandbyRestart()
         }
     }
@@ -257,7 +276,7 @@ final class SpeechManager: NSObject, ObservableObject {
         request.shouldReportPartialResults = true
         request.addsPunctuation = true
         request.contextualStrings = WakeWord.contextualStrings
-        if recognizer.supportsOnDeviceRecognition {
+        if recognizer.supportsOnDeviceRecognition, mode == .standby || !commandsUseServer {
             request.requiresOnDeviceRecognition = true // Privacy: speech does not leave the iPhone
         }
         recognitionRequest = request
@@ -269,6 +288,10 @@ final class SpeechManager: NSObject, ObservableObject {
         viaWakeWord = false
         transcribedText = ""
         listenMode = mode
+        sessionStart = Date()
+        heardSomething = false
+        currentNoSpeechTimeout = noSpeechTimeout
+        startSoundCheck(session: session)
 
         if mode == .standby {
             let interval = request.requiresOnDeviceRecognition ? onDeviceStandbyRefreshInterval : standbyRefreshInterval
@@ -282,14 +305,19 @@ final class SpeechManager: NSObject, ObservableObject {
             startNoSpeechTimer(noSpeechTimeout, session: session)
         }
 
+        let onDevice = request.requiresOnDeviceRecognition
         recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
             let text = result?.bestTranscription.formattedString
             let isFinal = result?.isFinal ?? false
-            let failed = error != nil
+            let failure = error.map { RecognitionFailure($0 as NSError) }
             Task { @MainActor [weak self] in
                 guard let self, self.generation == session, self.listenMode != nil else { return }
                 if let text { self.handleTranscript(text, isFinal: isFinal) }
-                if failed && !self.pauseHandled { self.handleRecognitionEnd() }
+                if let failure {
+                    if !self.pauseHandled { self.recognitionFailed(failure, onDevice: onDevice) }
+                } else if isFinal, self.listenMode == .standby {
+                    self.handleRecognitionEnd() // ended by itself – used to stay deaf until the next refresh
+                }
             }
         }
     }
@@ -302,6 +330,8 @@ final class SpeechManager: NSObject, ObservableObject {
         noSpeechTimer = nil
         standbyRefreshTimer?.invalidate()
         standbyRefreshTimer = nil
+        soundCheckTimer?.invalidate()
+        soundCheckTimer = nil
         sink.set(nil) // recording continues but no longer goes to any recognition
         recognitionRequest?.endAudio()
         recognitionRequest = nil
@@ -384,12 +414,92 @@ final class SpeechManager: NSObject, ObservableObject {
         if audioEngine.isRunning { audioEngine.stop() }
         switch mode {
         case .standby: enterStandby()
-        case .command: handleRecognitionEnd()
+        case .command:
+            // Connecting the glasses' microphone changes the route right after the start: this used to end
+            // listening at once, as if the button did nothing
+            if transcribedText.isEmpty, routeRestarts < maxRestarts {
+                routeRestarts += 1
+                restartListening(.command)
+            } else {
+                if transcribedText.isEmpty { report("The microphone keeps switching – please tap again") }
+                handleRecognitionEnd()
+            }
         case nil: break
         }
     }
 
+    // MARK: Self-repair
+
+    /// Same listening once more (new route, new engine or other recognition)
+    private func restartListening(_ mode: ListenMode) {
+        guard mode == .command else {
+            enterStandby()
+            return
+        }
+        do {
+            try startListening(mode: .command, noSpeechTimeout: currentNoSpeechTimeout)
+        } catch {
+            report(error.localizedDescription)
+            onListeningStopped?(nil)
+        }
+    }
+
+    /// `isRunning` does not mean that sound arrives: after a route change the engine can run without delivering anything
+    private func startSoundCheck(session: Int) {
+        soundCheckTimer?.invalidate()
+        soundCheckTimer = Timer.scheduledTimer(withTimeInterval: soundCheckInterval, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.generation == session, let mode = self.listenMode else { return }
+                self.checkSound(mode)
+            }
+        }
+    }
+
+    private func checkSound(_ mode: ListenMode) {
+        guard sink.takeBufferCount() == 0 else {
+            soundRestarts = 0
+            routeRestarts = 0
+            return
+        }
+        print("[Speech] No sound from the microphone – new engine")
+        rebuildEngine()
+        if soundRestarts < maxRestarts {
+            soundRestarts += 1
+            restartListening(mode)
+        } else {
+            report("No sound from the microphone (\(AudioSessionManager.shared.currentRouteLabel))")
+            handleRecognitionEnd()
+        }
+    }
+
+    private func recognitionFailed(_ failure: RecognitionFailure, onDevice: Bool) {
+        let duration = Date().timeIntervalSince(sessionStart)
+        guard !heardSomething, failure.isProblem(after: duration) else {
+            handleRecognitionEnd()
+            return
+        }
+        if listenMode == .command, onDevice, !failure.isHarmless {
+            commandsUseServer = true
+            report("Speech recognition on the iPhone failed (\(failure.label)) – using Apple's servers for your questions")
+            restartListening(.command)
+        } else {
+            report("Speech recognition failed (\(failure.label))")
+            handleRecognitionEnd()
+        }
+    }
+
+    private func report(_ problem: String) {
+        print("[Speech] \(problem)")
+        let isNew = problem != lastProblem
+        lastProblem = problem
+        onProblem?(problem, isNew)
+    }
+
     private func handleTranscript(_ text: String, isFinal: Bool) {
+        if !text.isEmpty {
+            heardSomething = true
+            lastProblem = nil
+        }
         switch listenMode {
         case .standby:
             standbyRetries = 0
@@ -403,6 +513,7 @@ final class SpeechManager: NSObject, ObservableObject {
             onWakeWord?()
             transcribedText = command
             if command.isEmpty {
+                currentNoSpeechTimeout = wakeCommandTimeout
                 startNoSpeechTimer(wakeCommandTimeout, session: generation)
             } else {
                 resetSilenceTimer()
@@ -562,18 +673,54 @@ extension SpeechManager: AVSpeechSynthesizerDelegate {
 final class RecognitionSink: @unchecked Sendable {
     private let lock = NSLock()
     private var request: SFSpeechAudioBufferRecognitionRequest?
+    private var bufferCount = 0
 
     func set(_ request: SFSpeechAudioBufferRecognitionRequest?) {
         lock.lock()
         self.request = request
+        bufferCount = 0
         lock.unlock()
+    }
+
+    /// Buffers received since the last call (0 = the microphone delivers nothing)
+    func takeBufferCount() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        let count = bufferCount
+        bufferCount = 0
+        return count
     }
 
     func append(_ buffer: AVAudioPCMBuffer) {
         lock.lock()
         let current = request
+        bufferCount += 1
         lock.unlock()
         current?.append(buffer)
+    }
+}
+
+/// Error of Apple's speech recognition, reduced to what is needed to judge and show it
+struct RecognitionFailure: Sendable {
+    let domain: String
+    let code: Int
+
+    /// Nobody spoke, or listening was cancelled – normal, unless it comes right after the start
+    private static let harmless: Set<String> = [
+        "kAFAssistantErrorDomain 203", "kAFAssistantErrorDomain 216", "kAFAssistantErrorDomain 1110", "kLSRErrorDomain 301",
+    ]
+    private static let rightAfterStart: TimeInterval = 2
+
+    init(_ error: NSError) {
+        domain = error.domain
+        code = error.code
+    }
+
+    var label: String { "\(domain) \(code)" }
+    var isHarmless: Bool { Self.harmless.contains(label) }
+
+    func isProblem(after duration: TimeInterval) -> Bool {
+        !isHarmless || duration < Self.rightAfterStart
     }
 }
 
