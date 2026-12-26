@@ -465,6 +465,9 @@ final class SpeechManager: NSObject, ObservableObject {
         rebuildEngine()
         if soundRestarts < maxRestarts {
             soundRestarts += 1
+            // Last attempt: give the microphone back completely and request it again, in case another app
+            // (e.g. Meta AI) still holds it. Not earlier – this can disturb an open glasses session.
+            if soundRestarts == maxRestarts { AudioSessionManager.shared.deactivate() }
             restartListening(mode)
         } else {
             report("No sound from the microphone (\(AudioSessionManager.shared.currentRouteLabel)). \(SpeechError.metaAIHint)")
@@ -729,6 +732,9 @@ enum SpeechError: LocalizedError {
     case inputNotReady
     /// Recording could not start, even with a new engine (call or another app has the microphone)
     case microphoneBusy(code: Int)
+
+    /// Another app took the microphone and has not given it back yet
+    static let takenByOtherApp = "Another app is using the microphone (a call or Meta AI) – listening again as soon as it is free"
 
     /// The Meta AI app manages the connection to the glasses: on 2026-12-26 the microphone, also that of the
     /// iPhone, only came back after reinstalling it (cause not confirmed)

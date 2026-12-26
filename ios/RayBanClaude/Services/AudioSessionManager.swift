@@ -82,6 +82,12 @@ final class AudioSessionManager {
         return Self.isBluetooth(input) ? input.portName : "iPhone"
     }
 
+    /// Another app (Meta AI, a call, music) is using the sound right now
+    var isUsedByOtherApp: Bool {
+        let session = AVAudioSession.sharedInstance()
+        return session.isOtherAudioPlaying || session.secondaryAudioShouldBeSilencedHint
+    }
+
     func deactivate() {
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }

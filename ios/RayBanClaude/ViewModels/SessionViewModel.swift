@@ -79,6 +79,8 @@ final class SessionViewModel: ObservableObject {
 
     private var cancellables = Set<AnyCancellable>()
     private var watchdog: Task<Void, Never>?
+    /// Runs after another app took the microphone, until it is free again
+    private var microphoneRecovery: Task<Void, Never>?
     private var lastGatewayMode: String?
     /// Gateway conversation already knows the memory
     private var gatewayMemorySent = false
@@ -223,17 +225,62 @@ final class SessionViewModel: ObservableObject {
                 self?.speechManager.stopListening()
                 self?.speechManager.stopSpeaking()
                 if self?.isConnected == true { self?.state = .idle }
+                self?.startMicrophoneRecovery()
             }
             .store(in: &cancellables)
 
         // After a call or similar, listen for the wake word again
         NotificationCenter.default.publisher(for: .audioInterruptionEnded)
             .sink { [weak self] _ in
-                guard let self, self.mayUseMicrophone else { return }
+                guard let self else { return }
+                self.endMicrophoneRecovery()
+                guard self.mayUseMicrophone else { return }
                 self.goIdle()
             }
             .store(in: &cancellables)
     }
+
+    /// iOS does not always report the end of an interruption (e.g. when Meta AI took the microphone) – the app
+    /// then stayed deaf. So it checks by itself whether the microphone is free again.
+    private func startMicrophoneRecovery() {
+        microphoneRecovery?.cancel()
+        microphoneRecovery = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: Self.microphoneRecoveryInterval)
+                guard !Task.isCancelled, let self else { return }
+                if self.recoverMicrophone() {
+                    self.endMicrophoneRecovery()
+                    return
+                }
+            }
+        }
+    }
+
+    /// true = nothing left to do
+    private func recoverMicrophone() -> Bool {
+        guard canTalk, config.wakeWordEnabled else { return true }
+        if speechManager.isListening || speechManager.isSpeaking { return true }
+        guard mayUseMicrophone else { return false }
+        // In the background the other app goes first; if RayBan Claude is on screen, the user wants to talk to it
+        let isOnScreen = UIApplication.shared.applicationState == .active
+        do {
+            guard isOnScreen || !AudioSessionManager.shared.isUsedByOtherApp else { throw SpeechError.inputNotReady }
+            try AudioSessionManager.shared.configureForVoiceChat() // fails during a call
+        } catch {
+            errorMessage = SpeechError.takenByOtherApp
+            return false
+        }
+        goIdle()
+        return true
+    }
+
+    private func endMicrophoneRecovery() {
+        microphoneRecovery?.cancel()
+        microphoneRecovery = nil
+        if errorMessage == SpeechError.takenByOtherApp { errorMessage = nil }
+    }
+
+    private static let microphoneRecoveryInterval: Duration = .seconds(5)
 
     /// In the background the microphone is only allowed with pocket mode
     private var mayUseMicrophone: Bool {
@@ -448,6 +495,7 @@ final class SessionViewModel: ObservableObject {
     }
 
     func disconnect() {
+        endMicrophoneRecovery()
         speechManager.releaseMicrophone()
         speechManager.stopSpeaking()
         cameraManager.stop()
