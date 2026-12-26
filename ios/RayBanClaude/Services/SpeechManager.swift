@@ -1,6 +1,7 @@
 import Foundation
 import Speech
 import AVFoundation
+import UIKit
 
 // MARK: - ElevenLabs voices (optional, paid)
 
@@ -115,7 +116,9 @@ enum ListenMode: Equatable {
 final class SpeechManager: NSObject, ObservableObject {
     @Published private(set) var transcribedText: String = ""
     @Published private(set) var listenMode: ListenMode?
-    @Published private(set) var isSpeaking: Bool = false
+    @Published private(set) var isSpeaking: Bool = false {
+        didSet { if isSpeaking { stopStandingAside() } } // an answer may interrupt the video
+    }
 
     var isListening: Bool { listenMode != nil }
 
@@ -132,6 +135,9 @@ final class SpeechManager: NSObject, ObservableObject {
     /// Listening does not work (recognition error, no sound) – used to be dropped silently.
     /// The flag is false if the same problem was already reported and nothing was understood since.
     var onProblem: ((String, Bool) -> Void)?
+
+    /// The other app has finished playing – the microphone may be used again
+    var onSoundFree: (() -> Void)?
 
     /// Wake word active? Then it returns to standby after every command.
     var wakeWordEnabled = false
@@ -190,6 +196,14 @@ final class SpeechManager: NSObject, ObservableObject {
     private var commandsUseServer = false
     private let soundCheckInterval: TimeInterval = 3
     private let maxRestarts = 2
+
+    // Standing aside while another app plays sound
+    private var standAsideTimer: Timer?
+    private var heardOtherApp = false
+    private var quietChecks = 0
+    private let standAsideInterval: TimeInterval = 2
+    /// This many quiet checks in a row, so that a short gap between two videos does not count as the end
+    private let quietChecksNeeded = 2
 
     override init() {
         super.init()
@@ -252,6 +266,11 @@ final class SpeechManager: NSObject, ObservableObject {
             stopListening()
             return
         }
+        // Waiting for "Hey Claude" must never pause a video. In the foreground the app may take the sound.
+        if isStandingAside || (!isInForeground && AudioSessionManager.shared.isOtherAudioPlaying) {
+            standAside()
+            return
+        }
         do {
             try startListening(mode: .standby)
         } catch {
@@ -265,6 +284,7 @@ final class SpeechManager: NSObject, ObservableObject {
     func startListening(mode: ListenMode = .command, noSpeechTimeout: TimeInterval? = nil) throws {
         if isSpeaking { stopSpeaking() }
         stopListening()
+        stopStandingAside() // only gets here on request or when nothing else is playing
 
         isInterpreting = mode == .command && interpreter != nil
         guard let recognizer = isInterpreting ? interpreter?.recognizer : speechRecognizer, recognizer.isAvailable else {
@@ -413,7 +433,9 @@ final class SpeechManager: NSObject, ObservableObject {
         }
         if audioEngine.isRunning { audioEngine.stop() }
         switch mode {
-        case .standby: enterStandby()
+        case .standby:
+            // Starting a video elsewhere also changes the route: wait a moment to see whether another app takes the sound
+            if isInForeground { enterStandby() } else { scheduleStandbyRestart() }
         case .command:
             // Connecting the glasses' microphone changes the route right after the start: this used to end
             // listening at once, as if the button did nothing
@@ -426,6 +448,48 @@ final class SpeechManager: NSObject, ObservableObject {
             }
         case nil: break
         }
+    }
+
+    // MARK: Standing aside for other apps
+
+    var isStandingAside: Bool { AudioSessionManager.shared.standsAside }
+
+    private var isInForeground: Bool { UIApplication.shared.applicationState == .active }
+
+    /// Another app took the sound: release the microphone and wait until it has finished.
+    /// The end is reported by iOS (interruption ended) or noticed here – many video apps never report it.
+    func standAside() {
+        releaseMicrophone()
+        guard !isStandingAside else { return }
+        print("[Speech] Another app has the sound – standing aside")
+        AudioSessionManager.shared.standsAside = true
+        heardOtherApp = AudioSessionManager.shared.isOtherAudioPlaying
+        quietChecks = 0
+        standAsideTimer?.invalidate()
+        standAsideTimer = Timer.scheduledTimer(withTimeInterval: standAsideInterval, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.checkOtherApp() }
+        }
+    }
+
+    func stopStandingAside() {
+        standAsideTimer?.invalidate()
+        standAsideTimer = nil
+        AudioSessionManager.shared.standsAside = false
+    }
+
+    private func checkOtherApp() {
+        guard isStandingAside else { return }
+        if AudioSessionManager.shared.isOtherAudioPlaying {
+            heardOtherApp = true
+            quietChecks = 0
+            return
+        }
+        // Never heard anything (e.g. a call): only iOS knows when that is over
+        guard heardOtherApp else { return }
+        quietChecks += 1
+        guard quietChecks >= quietChecksNeeded else { return }
+        stopStandingAside()
+        onSoundFree?()
     }
 
     // MARK: Self-repair

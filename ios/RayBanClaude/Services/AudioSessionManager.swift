@@ -12,6 +12,13 @@ final class AudioSessionManager {
 
     private let options: AVAudioSession.CategoryOptions = [.defaultToSpeaker, .allowBluetoothHFP, .allowBluetoothA2DP]
 
+    /// Another app (video, music, call) has the sound: leave the audio session alone until it is done.
+    /// Set by SpeechManager. Otherwise the app takes the session back and iOS pauses the video.
+    var standsAside = false
+
+    /// Another app is playing something right now
+    var isOtherAudioPlaying: Bool { AVAudioSession.sharedInstance().isOtherAudioPlaying }
+
     private init() {
         setupNotifications()
     }
@@ -100,6 +107,7 @@ final class AudioSessionManager {
     @objc private func handleRouteChange(notification: Notification) {
         guard let raw = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
               let reason = AVAudioSession.RouteChangeReason(rawValue: raw) else { return }
+        guard !standsAside else { return }
         // Glasses (back) or route changed externally → take the glasses back
         if reason == .newDeviceAvailable || reason == .override || reason == .routeConfigurationChange {
             routeToBluetoothMicIfAvailable()
@@ -114,7 +122,8 @@ final class AudioSessionManager {
             NotificationCenter.default.post(name: .audioInterruptionBegan, object: nil)
         case .ended:
             let optionsRaw = notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
-            if AVAudioSession.InterruptionOptions(rawValue: optionsRaw).contains(.shouldResume) {
+            if AVAudioSession.InterruptionOptions(rawValue: optionsRaw).contains(.shouldResume),
+               !isOtherAudioPlaying {
                 try? configureForVoiceChat()
             }
             // Always report the end: without .shouldResume the app used to stay deaf to "Hey Claude" after a call
