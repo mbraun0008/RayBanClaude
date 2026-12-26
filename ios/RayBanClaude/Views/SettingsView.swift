@@ -555,6 +555,7 @@ struct RayBanInstructionsView: View {
                     }
                     Section(hud: "Problems?") {
                         Text("No glasses found: switched on, temples open, connected in the Meta AI app?")
+                        Text("Microphone does not react: close and reopen the Meta AI app. If that does not help, reinstall it")
                         Text("\"Device not available\": switch the glasses off and on, then connect again.")
                         linkRow("Meta Wearables docs", "https://wearables.developer.meta.com/docs/develop/")
                     }

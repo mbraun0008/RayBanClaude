@@ -467,7 +467,7 @@ final class SpeechManager: NSObject, ObservableObject {
             soundRestarts += 1
             restartListening(mode)
         } else {
-            report("No sound from the microphone (\(AudioSessionManager.shared.currentRouteLabel))")
+            report("No sound from the microphone (\(AudioSessionManager.shared.currentRouteLabel)). \(SpeechError.metaAIHint)")
             handleRecognitionEnd()
         }
     }
@@ -730,6 +730,10 @@ enum SpeechError: LocalizedError {
     /// Recording could not start, even with a new engine (call or another app has the microphone)
     case microphoneBusy(code: Int)
 
+    /// The Meta AI app manages the connection to the glasses: on 2026-12-26 the microphone, also that of the
+    /// iPhone, only came back after reinstalling it (cause not confirmed)
+    static let metaAIHint = "If it stays like this: close and reopen the Meta AI app, or reinstall it"
+
     var errorDescription: String? {
         switch self {
         case .recognizerUnavailable(let code):
@@ -737,7 +741,7 @@ enum SpeechError: LocalizedError {
         case .inputNotReady:
             return "Microphone not ready yet – please tap again"
         case .microphoneBusy(let code):
-            return "Microphone in use – end any call or close other audio apps (error \(code))"
+            return "Microphone in use – end any call or close other audio apps (error \(code)). \(Self.metaAIHint)"
         }
     }
 }

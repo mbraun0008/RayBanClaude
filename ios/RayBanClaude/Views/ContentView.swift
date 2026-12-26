@@ -426,7 +426,7 @@ struct ContentView: View {
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundStyle(Color.hudBad)
                 .hudGlow(.hudBad, radius: 4)
-            Text(error).font(.caption).foregroundStyle(Color.hudInk).lineLimit(3)
+            Text(error).font(.caption).foregroundStyle(Color.hudInk).lineLimit(5)
             Spacer()
             Button { viewModel.errorMessage = nil } label: {
                 Image(systemName: "xmark")
