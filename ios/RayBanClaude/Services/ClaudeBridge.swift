@@ -293,6 +293,7 @@ final class ClaudeBridge: NSObject, ObservableObject {
                 number: json["number"] as? String,
                 text: json["text"] as? String,
                 destination: json["destination"] as? String,
+                travelMode: (json["travel_mode"] as? String).flatMap(TravelMode.init(rawValue:)),
                 volumePercent: json["volume_percent"] as? Int,
                 volumeChange: json["volume_change"] as? Int,
                 language: json["language"] as? String

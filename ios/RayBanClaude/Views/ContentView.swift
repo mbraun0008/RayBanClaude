@@ -970,6 +970,8 @@ struct ActionConfirmationCard: View {
             .buttonStyle(HUDButtonStyle(color: .hudMuted))
             if confirmation.options.count == 1 {
                 Text("Or just say \"Yes\" or \"No\".").font(.hudMono(10)).foregroundStyle(Color.hudMuted)
+            } else if confirmation.kind == .navigate {
+                Text("Or just say \"By car\", \"Public transport\" or \"On foot\".").font(.hudMono(10)).foregroundStyle(Color.hudMuted)
             }
         }
         .padding(14)

@@ -28,12 +28,60 @@ struct PhoneAction: Identifiable {
     var number: String?
     var text: String?
     var destination: String?
+    /// Navigation: means of transport; nil = the user chooses on the card
+    var travelMode: TravelMode?
     /// Volume: new value (0–100)
     var volumePercent: Int?
     /// Volume: change in percentage points (-100…100)
     var volumeChange: Int?
     /// Interpret: language of the other person, e.g. “en-US”
     var language: String?
+}
+
+/// Means of transport for a route (raw values as in the Google Maps URL)
+enum TravelMode: String, CaseIterable {
+    case driving, transit, walking, bicycling
+
+    /// Offered when the user did not say how to travel
+    static let choices: [TravelMode] = [.driving, .transit, .walking]
+
+    var label: String {
+        switch self {
+        case .driving: return "By car"
+        case .transit: return "Public transport"
+        case .walking: return "On foot"
+        case .bicycling: return "By bike"
+        }
+    }
+
+    /// Apple Maps has no value for cycling in its links
+    var appleFlag: String? {
+        switch self {
+        case .driving: return "d"
+        case .transit: return "r"
+        case .walking: return "w"
+        case .bicycling: return nil
+        }
+    }
+
+    private var spokenWords: Set<String> {
+        switch self {
+        case .driving: return ["car", "drive", "driving", "voiture", "auto", "coche"]
+        case .transit: return ["transport", "transports", "transit", "metro", "bus", "train", "tram", "rer", "bahn", "publico"]
+        case .walking: return ["foot", "walk", "walking", "pied", "pieds", "marchant", "fuss", "laufen", "pie", "caminando"]
+        case .bicycling: return ["bike", "bicycle", "cycling", "velo", "fahrrad", "rad", "bici", "bicicleta"]
+        }
+    }
+
+    /// Short spoken answer to the card (“à pied”); a longer sentence is a new question for Claude
+    static func spoken(in text: String) -> TravelMode? {
+        let words = text.replacingOccurrences(of: "ß", with: "ss")
+            .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).lowercased()
+            .components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }
+        guard words.count <= 5 else { return nil }
+        let matches = allCases.filter { !$0.spokenWords.isDisjoint(with: words) }
+        return matches.count == 1 ? matches[0] : nil
+    }
 }
 
 struct RunningTimer: Identifiable, Equatable {
@@ -49,6 +97,7 @@ struct ActionConfirmation: Identifiable, Equatable {
         let id = UUID()
         let label: String
         let value: String
+        var travelMode: TravelMode?
     }
 
     enum Kind: Equatable {
@@ -138,9 +187,14 @@ final class PhoneActionHandler: NSObject, ObservableObject {
             guard let destination = action.destination, !destination.isEmpty else {
                 return ActionResult(ok: false, message: "Destination missing")
             }
-            confirmation = ActionConfirmation(kind: .navigate, title: "Start route to “\(destination)”?",
-                                              options: [.init(label: "Start route", value: destination)])
-            return ActionResult(ok: true, message: "Confirmation shown on the iPhone: route to \(destination)")
+            if let mode = action.travelMode {
+                confirmation = ActionConfirmation(kind: .navigate, title: "Start route to “\(destination)”?",
+                                                  options: [.init(label: "Start route · \(mode.label)", value: destination, travelMode: mode)])
+                return ActionResult(ok: true, message: "Confirmation shown on the iPhone: route to \(destination) (\(mode.label)). The user taps “Start route” or says “yes”")
+            }
+            confirmation = ActionConfirmation(kind: .navigate, title: "Route to “\(destination)” – how?",
+                                              options: TravelMode.choices.map { .init(label: $0.label, value: destination, travelMode: $0) })
+            return ActionResult(ok: true, message: "The iPhone asks how to travel to \(destination): the user taps or says by car, public transport or on foot")
         case .reminder:
             guard let text = action.text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
                 return ActionResult(ok: false, message: "What should I remind you of?")
@@ -445,23 +499,25 @@ final class PhoneActionHandler: NSObject, ObservableObject {
             if let text, !text.isEmpty { comps?.queryItems = [URLQueryItem(name: "text", value: text)] }
             if let url = comps?.url { UIApplication.shared.open(url) }
         case .navigate:
-            Task { await openRoute(to: option.value) }
+            Task { await openRoute(to: option.value, by: option.travelMode) }
         }
     }
 
     /// Google Maps with turn-by-turn guidance right away; Apple Maps if Google Maps is not installed
-    private func openRoute(to destination: String) async {
+    private func openRoute(to destination: String, by mode: TravelMode?) async {
         var google = URLComponents(string: "https://www.google.com/maps/dir/")
         google?.queryItems = [
             URLQueryItem(name: "api", value: "1"),
             URLQueryItem(name: "destination", value: destination),
             URLQueryItem(name: "dir_action", value: "navigate"),
         ]
+        if let mode { google?.queryItems?.append(URLQueryItem(name: "travelmode", value: mode.rawValue)) }
         // universalLinksOnly: opens the app or returns false, never the website in Safari
         if let url = google?.url, await UIApplication.shared.open(url, options: [.universalLinksOnly: true]) { return }
 
         var apple = URLComponents(string: "https://maps.apple.com/")
         apple?.queryItems = [URLQueryItem(name: "daddr", value: destination)]
+        if let flag = mode?.appleFlag { apple?.queryItems?.append(URLQueryItem(name: "dirflg", value: flag)) }
         if let url = apple?.url { await UIApplication.shared.open(url) }
     }
 

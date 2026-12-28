@@ -684,6 +684,19 @@ final class SessionViewModel: ObservableObject {
             goIdle()
             return
         }
+        // Route card with several means of transport: “à pied” picks one, “no” closes it
+        if let confirmation = phoneActions.confirmation, confirmation.kind == .navigate, confirmation.options.count > 1 {
+            if let mode = TravelMode.spoken(in: text), let option = confirmation.options.first(where: { $0.travelMode == mode }) {
+                confirmAction(option)
+                goIdle()
+                return
+            }
+            if Self.interpretYesNo(text) == false {
+                dismissAction()
+                goIdle()
+                return
+            }
+        }
         guard !isProcessing else {
             notice = "Claude is still answering – wait a moment"
             goIdle()
@@ -821,6 +834,7 @@ final class SessionViewModel: ObservableObject {
                 number: input["number"] as? String,
                 text: input["text"] as? String,
                 destination: input["destination"] as? String,
+                travelMode: (input["travel_mode"] as? String).flatMap(TravelMode.init(rawValue:)),
                 volumePercent: input["volume_percent"] as? Int,
                 volumeChange: input["volume_change"] as? Int,
                 language: input["language"] as? String

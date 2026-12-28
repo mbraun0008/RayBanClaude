@@ -52,7 +52,7 @@ turns on **only when your question needs an image** – otherwise nothing is fil
 | "Claudi, wake me at half past six" | Alarm at 06:30 |
 | "Hey Claude, call Mom" | Contact is looked up **on the iPhone**, you confirm – call |
 | "Claudi, text Tom that I'll be ten minutes late" | Message is prepared, you tap Send |
-| "Hey Claude, take me to the nearest train station" | Route in Google Maps (or Apple Maps) after confirmation |
+| "Hey Claude, take me to the nearest train station" | Route in Google Maps (or Apple Maps): say "on foot", "by metro" or "by car", or choose on the iPhone |
 | "Hey Claude, take a sharp photo and read the serial number" | Claude triggers a photo with the glasses on its own |
 | "Hey Claude, take a photo" | The glasses' photo lands in your photo library |
 | "Claudi, remind me about the dentist tomorrow at nine" | Entry in the Reminders app |

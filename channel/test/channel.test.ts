@@ -283,6 +283,22 @@ describe('Phone actions (phone_action)', () => {
     ws.close()
   })
 
+  test('navigate passes the means of transport on, or leaves the choice to the phone', async () => {
+    const { ws, inbox } = await openSocket()
+    const go = async (destination: string, extra: Record<string, unknown>): Promise<Record<string, unknown>> => {
+      const pending = rpc('tools/call', { name: 'phone_action', arguments: { action: 'navigate', destination, ...extra } })
+      const sent = await waitFor(() => inbox.find(m => m.destination === destination), destination)
+      ws.send(JSON.stringify({ type: 'action_result', id: sent.id, ok: true, message: 'done' }))
+      expect((await pending).isError).toBeFalsy()
+      return sent
+    }
+    expect((await go('Orly', { travel_mode: 'transit' })).travel_mode).toBe('transit')
+    expect((await go('Rue de Rivoli', {})).travel_mode).toBeUndefined()
+    const bad = await rpc('tools/call', { name: 'phone_action', arguments: { action: 'navigate', destination: 'Louvre', travel_mode: 'plane' } })
+    expect(bad.isError).toBe(true)
+    ws.close()
+  })
+
   test('invalid input is rejected before anything goes to the phone', async () => {
     const { ws, inbox } = await openSocket()
     const zero = await rpc('tools/call', { name: 'phone_action', arguments: { action: 'timer', duration_seconds: 0 } })

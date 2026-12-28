@@ -293,6 +293,7 @@ final class DirectClaudeClient {
                         "number": ["type": "string", "description": "call/message: phone number if the user said one"],
                         "text": ["type": "string", "description": "message: text to send; reminder: what to remind of"],
                         "destination": ["type": "string", "description": "navigate: address or place"],
+                        "travel_mode": ["type": "string", "enum": TravelMode.allCases.map(\.rawValue), "description": "navigate: only if the user said how they travel; otherwise omit it, the iPhone then asks"],
                         "language": ["type": "string", "description": "interpret: language of the other person, e.g. en-US, es-ES, ar-SA"],
                         "volume_percent": ["type": "integer", "description": "volume: new volume in percent (0–100)"],
                         "volume_change": ["type": "integer", "description": "volume: change in percentage points (-100 to 100)"],

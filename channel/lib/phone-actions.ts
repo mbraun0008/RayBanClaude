@@ -32,6 +32,9 @@ export const INTERPRETER_LANGUAGES = [
   'ru-RU', 'uk-UA', 'ar-SA', 'he-IL', 'hi-IN', 'th-TH', 'vi-VN', 'zh-CN', 'ja-JP', 'ko-KR',
 ] as const
 
+/** Means of transport for navigate (values as in the Google Maps URL) */
+export const TRAVEL_MODES = ['driving', 'transit', 'walking', 'bicycling'] as const
+
 /** Sanitised payload sent to the app (known fields only). */
 export interface PhoneActionPayload {
   readonly action: PhoneActionName
@@ -43,6 +46,7 @@ export interface PhoneActionPayload {
   readonly number?: string
   readonly text?: string
   readonly destination?: string
+  readonly travel_mode?: string
   readonly volume_percent?: number
   readonly volume_change?: number
   readonly language?: string
@@ -109,7 +113,9 @@ const BUILDERS: Readonly<Record<PhoneActionName, (args: Args) => PhoneActionPayl
   navigate: args => {
     const destination = optionalText(args.destination, MAX_DESTINATION_CHARS)
     if (!destination) throw new PhoneActionError('destination is required')
-    return { action: 'navigate', destination }
+    const mode = TRAVEL_MODES.find(m => m === args.travel_mode)
+    if (args.travel_mode !== undefined && !mode) throw new PhoneActionError(`travel_mode must be one of ${TRAVEL_MODES.join(', ')}`)
+    return { action: 'navigate', destination, travel_mode: mode }
   },
   reminder: args => {
     const text = optionalText(args.text, MAX_REMINDER_CHARS)
@@ -163,6 +169,9 @@ export const PHONE_ACTION_TOOL = {
     `duration_seconds ${MIN_VIDEO_SECONDS}–${MAX_VIDEO_SECONDS}, default ${DEFAULT_VIDEO_SECONDS}; with sound),`,
     'or get the current location (location – "wo bin ich?"; with label it is also remembered, e.g.',
     'label "Auto geparkt" for "merk dir, wo ich geparkt habe"; navigate back later with the stored address).',
+    'navigate opens Google Maps with guidance (Apple Maps only if Google Maps is not installed). Set travel_mode only if the user said',
+    'how they travel ("à pied" → walking, "en métro" → transit); otherwise omit it: the iPhone then asks by car, public transport or on foot.',
+    'With travel_mode the user starts it with "Start route" in the app or by saying just "yes".',
     'For call/message pass the contact name exactly as the user said it (e.g. "Mama") – the phone looks',
     'it up locally, contacts never leave the phone. Calls, messages and navigation are always confirmed',
     'by the user on the phone. The result tells you whether it worked.',
@@ -179,6 +188,7 @@ export const PHONE_ACTION_TOOL = {
       number: { type: 'string', description: 'call/message/whatsapp: phone number, only if the user said one' },
       text: { type: 'string', description: 'message/whatsapp: the message text; reminder: what to remind of' },
       destination: { type: 'string', description: 'navigate: address or place' },
+      travel_mode: { type: 'string', enum: [...TRAVEL_MODES], description: 'navigate: means of transport, only if the user said it' },
       language: { type: 'string', enum: [...INTERPRETER_LANGUAGES], description: 'interpret: language the other person speaks' },
       volume_percent: { type: 'integer', description: 'volume: new volume in percent (0–100)' },
       volume_change: { type: 'integer', description: 'volume: change relative to the current volume in percentage points (-100 to 100)' },
