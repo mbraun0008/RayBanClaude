@@ -445,10 +445,24 @@ final class PhoneActionHandler: NSObject, ObservableObject {
             if let text, !text.isEmpty { comps?.queryItems = [URLQueryItem(name: "text", value: text)] }
             if let url = comps?.url { UIApplication.shared.open(url) }
         case .navigate:
-            var comps = URLComponents(string: "https://maps.apple.com/")
-            comps?.queryItems = [URLQueryItem(name: "daddr", value: option.value)]
-            if let url = comps?.url { UIApplication.shared.open(url) }
+            Task { await openRoute(to: option.value) }
         }
+    }
+
+    /// Google Maps with turn-by-turn guidance right away; Apple Maps if Google Maps is not installed
+    private func openRoute(to destination: String) async {
+        var google = URLComponents(string: "https://www.google.com/maps/dir/")
+        google?.queryItems = [
+            URLQueryItem(name: "api", value: "1"),
+            URLQueryItem(name: "destination", value: destination),
+            URLQueryItem(name: "dir_action", value: "navigate"),
+        ]
+        // universalLinksOnly: opens the app or returns false, never the website in Safari
+        if let url = google?.url, await UIApplication.shared.open(url, options: [.universalLinksOnly: true]) { return }
+
+        var apple = URLComponents(string: "https://maps.apple.com/")
+        apple?.queryItems = [URLQueryItem(name: "daddr", value: destination)]
+        if let url = apple?.url { await UIApplication.shared.open(url) }
     }
 
     func dismissConfirmation() {
