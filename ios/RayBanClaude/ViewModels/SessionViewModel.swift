@@ -263,11 +263,14 @@ final class SessionViewModel: ObservableObject {
         guard mayUseMicrophone else { return false }
         // In the background the other app goes first; if RayBan Claude is on screen, the user wants to talk to it
         let isOnScreen = UIApplication.shared.applicationState == .active
+        guard isOnScreen || !AudioSessionManager.shared.isUsedByOtherApp else {
+            errorMessage = SpeechError.pausedForOtherSound
+            return false
+        }
         do {
-            guard isOnScreen || !AudioSessionManager.shared.isUsedByOtherApp else { throw SpeechError.inputNotReady }
             try AudioSessionManager.shared.configureForVoiceChat() // fails during a call
         } catch {
-            errorMessage = SpeechError.takenByOtherApp
+            errorMessage = SpeechError.microphoneRefused(code: (error as NSError).code)
             return false
         }
         goIdle()
@@ -277,7 +280,7 @@ final class SessionViewModel: ObservableObject {
     private func endMicrophoneRecovery() {
         microphoneRecovery?.cancel()
         microphoneRecovery = nil
-        if errorMessage == SpeechError.takenByOtherApp { errorMessage = nil }
+        if SpeechError.isMicrophoneWaitNotice(errorMessage) { errorMessage = nil }
     }
 
     private static let microphoneRecoveryInterval: Duration = .seconds(5)

@@ -790,8 +790,21 @@ enum SpeechError: LocalizedError {
     /// Recording could not start, even with a new engine (call or another app has the microphone)
     case microphoneBusy(code: Int)
 
-    /// Another app took the microphone and has not given it back yet
-    static let takenByOtherApp = "Another app is using the microphone (a call or Meta AI) – listening again as soon as it is free"
+    /// In the background, while another app plays sound (video, music): it need not use the microphone at all
+    static let pausedForOtherSound = "Listening paused: another app is playing sound. Stop it or open RayBan Claude – listening then resumes by itself"
+
+    private static let microphoneRefusedPrefix = "iOS does not release the microphone yet"
+
+    /// iOS refused the microphone; it does not say which app holds it
+    static func microphoneRefused(code: Int) -> String {
+        "\(microphoneRefusedPrefix) (error \(code)) – often a call, Siri or Meta AI. Trying again every few seconds"
+    }
+
+    /// Notices that disappear by themselves once the microphone is back
+    static func isMicrophoneWaitNotice(_ message: String?) -> Bool {
+        guard let message else { return false }
+        return message == pausedForOtherSound || message.hasPrefix(microphoneRefusedPrefix)
+    }
 
     /// The Meta AI app manages the connection to the glasses: on 2026-12-26 the microphone, also that of the
     /// iPhone, only came back after reinstalling it (cause not confirmed)

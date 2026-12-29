@@ -64,11 +64,12 @@ enum TravelMode: String, CaseIterable {
         }
     }
 
+    /// “appuyer” is how the recognizer sometimes hears “à pied”
     private var spokenWords: Set<String> {
         switch self {
         case .driving: return ["car", "drive", "driving", "voiture", "auto", "coche"]
         case .transit: return ["transport", "transports", "transit", "metro", "bus", "train", "tram", "rer", "bahn", "publico"]
-        case .walking: return ["foot", "walk", "walking", "pied", "pieds", "marchant", "fuss", "laufen", "pie", "caminando"]
+        case .walking: return ["foot", "walk", "walking", "pied", "pieds", "appuyer", "appuyez", "marchant", "fuss", "laufen", "pie", "caminando"]
         case .bicycling: return ["bike", "bicycle", "cycling", "velo", "fahrrad", "rad", "bici", "bicicleta"]
         }
     }
